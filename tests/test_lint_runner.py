@@ -1,6 +1,7 @@
 """Regression tests for lint file coverage and failure detection."""
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 from pathlib import Path
@@ -8,6 +9,9 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
+
+from tests import install_lint_tools
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("project_lint", ROOT / "tests/lint.py")
@@ -16,6 +20,27 @@ SPEC.loader.exec_module(LINT)
 
 
 class LintRunnerTests(unittest.TestCase):
+    def test_expired_release_redirect_retries_and_checks_the_digest(self):
+        url = "https://example.invalid/release/tool"
+        payload = b"pinned release tool"
+        checksum = hashlib.sha256(payload).hexdigest()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "tool"
+
+            def retrieve(request_url, path):
+                if request_url == url:
+                    raise HTTPError(url, 618, "jwt:expired", None, None)
+                self.assertTrue(request_url.startswith(f"{url}?bmb_retry="))
+                path.write_bytes(payload)
+
+            with patch.object(install_lint_tools.urllib.request, "urlretrieve", side_effect=retrieve) as download:
+                install_lint_tools.download(url, checksum, destination)
+                self.assertEqual(download.call_count, 2)
+                with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+                    install_lint_tools.download(url, "0" * 64, destination)
+            self.assertFalse(destination.exists())
+
     def test_inventory_includes_untracked_files_and_omits_deleted_and_ignored(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

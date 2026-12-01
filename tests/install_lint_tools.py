@@ -11,7 +11,9 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.request
+from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / ".lint-tools"
@@ -32,7 +34,16 @@ def has_version(binary, specification):
 
 def download(url, checksum, destination):
     print(f"Downloading {destination.name}", flush=True)
-    urllib.request.urlretrieve(url, destination)
+    try:
+        urllib.request.urlretrieve(url, destination)
+    except HTTPError as error:
+        if error.code != 618:
+            raise
+        # A cached GitHub release redirect can point to an expired signed URL.
+        print(f"Retrying {destination.name} with a fresh download URL", flush=True)
+        separator = "&" if "?" in url else "?"
+        retry_url = f"{url}{separator}bmb_retry={time.time_ns()}"
+        urllib.request.urlretrieve(retry_url, destination)
     if hashlib.sha256(destination.read_bytes()).hexdigest() != checksum:
         destination.unlink()
         raise ValueError(f"Checksum mismatch: {url}")
