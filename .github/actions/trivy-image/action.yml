@@ -16,9 +16,9 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514  # v0.2.6
+    - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567  # v0.3.1
       with:
-        version: v0.70.0
+        version: v0.76.2
     - name: Scan image and enforce the vulnerability gate
       shell: bash
       env:
@@ -48,7 +48,7 @@ runs:
     - name: Upload SARIF to GitHub Code Scanning
       if: always() && steps.report.outputs.available == 'true' && inputs.code-scanning == 'true'
       continue-on-error: true
-      uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4
       with:
         sarif_file: ${{ runner.temp }}/trivy/${{ inputs.name }}.sarif
         category: ${{ inputs.name }}
