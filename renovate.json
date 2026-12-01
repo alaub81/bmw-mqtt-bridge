@@ -18,18 +18,12 @@
         "https://github\\.com/(?<depName>[^/]+/[^/]+)/releases/download/(?<currentValue>[^/]+)/",
         "https://github\\.com/(?<depName>[^/]+/[^/]+)/archive/refs/tags/(?<currentValue>[^\"]+)\\.tar\\.gz"
       ]
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/^\\.github/actions/trivy-image/action\\.yml$/"],
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "aquasecurity/trivy",
-      "matchStrings": ["\\n\\s+version: (?<currentValue>v[0-9.]+)\\b"]
     }
   ],
   "packageRules": [
     {
       "matchManagers": ["github-actions"],
+      "matchPackageNames": ["!python"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
       "groupName": "GitHub Actions"
     },
