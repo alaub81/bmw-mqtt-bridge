@@ -18,4 +18,5 @@ if ! docker compose version >/dev/null 2>&1; then
   exit 1
 fi
 
-exec python3 tests/run_tests.py
+python3 openHAB/generate_imports.py --check
+exec python3 -m tests.run_tests

@@ -1,0 +1,2 @@
+# Historical MediaWiki test workflow password for an ephemeral MariaDB container.
+2ba7725330c7c82a528bb4889d47b89a558ea041:workflows/ci.yml:generic-api-key:196

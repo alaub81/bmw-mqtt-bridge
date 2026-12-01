@@ -1,8 +1,38 @@
 # Updates, backup and restore
 
-Run commands in the directory containing your deployment's `docker-compose.yml`
+Run commands in the directory containing your deployment's `compose.yml`
 and `.env`. Keep the same directory and Compose project name on updates so Docker
 reuses the token volume. [Configuration reference](configuration.md).
+
+## Migrate existing Compose files
+
+A working `docker-compose.yml` can continue to be used explicitly with
+`docker compose -f docker-compose.yml`. To switch to the new filename, back up
+your existing Compose file, `.env`, and token volume first. Use the actual
+legacy filename in the backup command below.
+
+Prepare `compose.yml` in the **same directory** with the same project name,
+service name and `data_bmb_token:/app/token` mount. Carry over broker networking,
+custom CA mounts and any other local overrides. Keep the existing `.env`; use
+`.env.example` as a settings reference. The former checkout commands using
+`docker-compose.dev.yml` now use `-f compose.dev.yml`.
+
+Compare the resolved layouts before replacing the running container. These
+commands validate the files without printing interpolated credentials:
+
+```bash
+docker compose -f docker-compose.yml config --quiet
+docker compose -f compose.yml config --quiet
+docker compose -f docker-compose.yml config --volumes
+docker compose -f compose.yml config --volumes
+```
+
+Keep any previous `-p`, `COMPOSE_PROJECT_NAME` or custom volume name. Use
+`docker compose -f compose.yml up -d` to apply the migration, then check the
+logs and verify the existing volume is mounted. Valid tokens are reused.
+When both files are present, explicitly select the file until the migration
+is complete. Do not use `down -v`. A renamed project would create a new volume
+even if the logical volume key stayed the same.
 
 ## Backup before an update
 
@@ -17,7 +47,7 @@ mkdir -p backups
 docker compose stop bmw-mqtt-bridge
 docker compose run --rm --no-deps -T --entrypoint tar bmw-mqtt-bridge \
   -C /app/token -czf - . > backups/token-volume.tar.gz
-tar -czf backups/config.tar.gz .env docker-compose.yml
+tar -czf backups/config.tar.gz .env compose.yml
 tar -tzf backups/token-volume.tar.gz
 docker compose start bmw-mqtt-bridge
 ```

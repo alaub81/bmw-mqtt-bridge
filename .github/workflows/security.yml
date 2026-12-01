@@ -1,0 +1,68 @@
+name: Published image and history security
+
+on:
+  schedule:
+    - cron: '15 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  history:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: '3.12'
+      - name: Scan committed history with redaction
+        run: ./tools/scan_git_history.sh
+
+  published:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ github.token }}
+      - name: Resolve the published platform digest
+        id: image
+        env:
+          BMB_PLATFORM: ${{ matrix.platform }}
+        run: |
+          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
+          digest=$(docker buildx imagetools inspect --raw "$repository:latest" |
+            jq -er --arg arch "$BMB_PLATFORM" '
+              [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)] |
+              select(length == 1) | .[0].digest | select(test("^sha256:[0-9a-f]{64}$"))
+            ')
+          echo "image=$repository@$digest" >>"$GITHUB_OUTPUT"
+      - uses: ./.github/actions/trivy-image
+        with:
+          name: trivy-published-bmw-mqtt-bridge-${{ matrix.platform }}
+          source: remote
+          image: ${{ steps.image.outputs.image }}
+          code-scanning: ${{ !github.event.repository.private }}

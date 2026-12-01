@@ -7,6 +7,8 @@ import re
 import shutil
 import subprocess
 import sys
+from functools import lru_cache
+from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 VENDOR_HEADER = "resources/bmw-mqtt-bridge/src/json.hpp"
@@ -91,6 +93,51 @@ def check_dotenv(files):
     return passed
 
 
+@lru_cache
+def markdown_headings(path):
+    """Read Markdown headings outside code fences."""
+    headings = set()
+    fence = ""
+    for line in path.read_text().splitlines():
+        delimiter = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if delimiter:
+            marker = delimiter.group(1)
+            if not fence:
+                fence = marker
+            elif marker.startswith(fence):
+                fence = ""
+            continue
+        match = re.match(r"^#{1,6}\s+(.+?)\s*#*\s*$", line) if not fence else None
+        if match:
+            slug = re.sub(r"[^\w -]", "", match.group(1).lower()).replace(" ", "-")
+            unique = slug
+            count = 0
+            while unique in headings:
+                count += 1
+                unique = f"{slug}-{count}"
+            headings.add(unique)
+    return headings
+
+
+def check_markdown_links(files):
+    """Check local inline links and image references in repository Markdown."""
+    passed = True
+    markdown_headings.cache_clear()
+    for path in files:
+        source = ROOT / path
+        for line_number, line in enumerate(source.read_text().splitlines(), 1):
+            for destination in re.findall(r'\]\(<?([^\s<>)]+)>?(?:\s+"[^"]*")?\)', line):
+                link = urlsplit(destination)
+                if link.scheme or link.netloc:
+                    continue
+                target = source.parent / unquote(link.path) if link.path else source
+                if not target.exists() or (link.fragment and target.suffix == ".md"
+                                           and unquote(link.fragment) not in markdown_headings(target)):
+                    print(f"{path}:{line_number}: invalid local link: {destination}", flush=True)
+                    passed = False
+    return passed
+
+
 def main():
     if len(sys.argv) != 1:
         print("Usage: ./tests/linter-check.sh (read-only; no arguments)", file=sys.stderr)
@@ -127,7 +174,7 @@ def main():
     check("JSON syntax and duplicate keys",
           [p for p in files if p.endswith(".json")],
           function=check_json)
-    check("Dotenv samples", [p for p in files if Path(p).name == ".env.sample"],
+    check("Dotenv samples", [p for p in files if Path(p).name == ".env.example"],
           function=check_dotenv)
     check("ShellCheck", [p for p in files if p.endswith(".sh")], command=["shellcheck"])
     check("Hadolint", [p for p in files if Path(p).name.startswith("Dockerfile")],
@@ -144,6 +191,7 @@ def main():
                    "--error-exitcode=1", "--inline-suppr", "--max-configs=1", "--suppress=missingIncludeSystem",
                    "--suppress=toomanyconfigs", "--suppress=normalCheckLevelMaxBranches",
                    f"--suppress=*:{VENDOR_HEADER}"], timeout=120)
+    check("Markdown local links", [p for p in files if p.endswith(".md")], function=check_markdown_links)
     check("Markdown", [p for p in files if p.endswith(".md")],
           command=["pymarkdown", "--config", ".pymarkdown.yaml", "--strict-config", "scan"])
     print("\n================ Summary ================", flush=True)

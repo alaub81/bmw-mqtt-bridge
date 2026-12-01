@@ -1,8 +1,10 @@
 .git
 .env
 .env.*
-!.env.sample
 data/
+compose.override.yml
+compose.local.yml
+docker-compose.yml
 secrets/
 site/
 **/id_token.txt

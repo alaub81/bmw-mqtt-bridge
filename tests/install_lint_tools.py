@@ -97,11 +97,15 @@ def main():
     machine = {"aarch64": "arm64", "AMD64": "x86_64"}.get(platform.machine(), platform.machine())
     target_platform = f"{sys.platform}-{machine}"
     specifications = json.loads((ROOT / "lint-tools.json").read_text())
-    for name in ("shellcheck", "hadolint", "actionlint"):
-        install_binary(name, specifications[name], target_platform)
+    names = sys.argv[1:] or ("shellcheck", "hadolint", "actionlint", "cppcheck")
+    for name in names:
+        if name not in specifications:
+            raise ValueError(f"Unknown native tool: {name}")
+        if name == "cppcheck":
+            install_cppcheck(specifications[name])
+        else:
+            install_binary(name, specifications[name], target_platform)
         print(f"Ready: {name} {specifications[name]['version']}", flush=True)
-    install_cppcheck(specifications["cppcheck"])
-    print(f"Ready: cppcheck {specifications['cppcheck']['version']}", flush=True)
 
 
 if __name__ == "__main__":

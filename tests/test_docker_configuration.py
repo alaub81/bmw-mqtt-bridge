@@ -150,8 +150,8 @@ class DockerConfigurationTests(unittest.TestCase):
     def test_compose_forwards_all_options_and_keeps_token_mount_consistent(self):
         # Include optional assignments commented out in the sample.
         example_keys = set(re.findall(r'^#?\s*(BMB_[A-Z_]+)=',
-                                      (ROOT / '.env.sample').read_text(), re.MULTILINE))
-        for compose_file in ('docker-compose.example.yml', 'docker-compose.dev.yml'):
+                                      (ROOT / '.env.example').read_text(), re.MULTILINE))
+        for compose_file in ('compose.yml', 'compose.dev.yml'):
             with self.subTest(compose_file=compose_file):
                 service = self.compose_service(compose_file, BMB_BMW_TOKEN_DIR='/some/host/path')
                 self.assertTrue(service['read_only'])
@@ -177,7 +177,7 @@ class DockerConfigurationTests(unittest.TestCase):
         self.assertEqual(service['environment']['BMB_HOMIE_CACHE_INTERVAL'], '30')
         self.assertEqual(service['environment']['BMB_HOMIE_QUEUE_LIMIT'], '64')
 
-    def compose_service(self, compose_file='docker-compose.example.yml', env_file='.env.sample', **overrides):
+    def compose_service(self, compose_file='compose.yml', env_file='.env.example', **overrides):
         env = dict(os.environ, BMB_BMW_CLIENT_ID='test-client', BMB_BMW_GCID='test-gcid')
         env.pop('BMB_VERSION', None)
         env.update(overrides)
@@ -198,7 +198,7 @@ class DockerConfigurationTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('docker'), 'Docker CLI unavailable')
     def test_dev_compose_builds_locally_with_identical_runtime_configuration(self):
         host = self.compose_service()
-        development = self.compose_service('docker-compose.dev.yml', BMB_VERSION='1.2.3')
+        development = self.compose_service('compose.dev.yml', BMB_VERSION='1.2.3')
         self.assertEqual(development.pop('image'), 'bmw-mqtt-bridge:dev')
         build = development.pop('build')
         self.assertEqual(build['context'], str(ROOT / 'resources/bmw-mqtt-bridge'))

@@ -24,27 +24,16 @@ Die Container werden für amd64 und arm64 gebaut. Ein Port muss für die Bridge 
 # Aktiviere in der Datenauswahl die gewünschten Fahrzeugdaten.
 
 == Docker-Schnellstart ==
-Lege ein eigenes Verzeichnis an:
+Lege für eine Neuinstallation ein eigenes Verzeichnis an und lade die Compose-Datei sowie die Beispielkonfiguration:
 <syntaxhighlight lang="bash">
 mkdir -p ~/bmw-mqtt-bridge
 cd ~/bmw-mqtt-bridge
+curl -fsSLo compose.yml https://raw.githubusercontent.com/alaub81/bmw-mqtt-bridge/main/compose.yml
+curl -fsSLo .env.example https://raw.githubusercontent.com/alaub81/bmw-mqtt-bridge/main/.env.example
+cp .env.example .env
 </syntaxhighlight>
 
-Erstelle darin die Datei <code>docker-compose.yml</code>:
-<syntaxhighlight lang="yaml">
-services:
-  bmw-mqtt-bridge:
-    image: ghcr.io/alaub81/bmw-mqtt-bridge:${BMB_VERSION:-latest}
-    env_file: .env
-    volumes:
-      - data_bmb_token:/app/token
-    restart: unless-stopped
-
-volumes:
-  data_bmb_token:
-</syntaxhighlight>
-
-Daneben kommt eine <code>.env</code>:
+Trage in die <code>.env</code> mindestens diese drei Werte ein:
 <syntaxhighlight lang="ini">
 BMB_BMW_CLIENT_ID=DEINE-CLIENT-ID
 BMB_BMW_GCID=DEIN-CARDATA-BENUTZERNAME
@@ -67,7 +56,7 @@ BMB_MQTT_LOCAL_TLS_VERIFY=true
 
 Für eine eigene CA beschreibt die Repository-Dokumentation den zusätzlichen Zertifikatsmount. Der Brokername muss zum Zertifikat passen. <code>localhost</code> bezeichnet im Container den Container selbst. Verwende die erreichbare LAN-Adresse oder den Dienstnamen des Brokers im gemeinsamen Docker-Netz.
 
-Die beiden Dateien reichen für den Einstieg. Zusätzliche Konfigurationsdateien im Container sind nicht erforderlich. Das ausführliche Compose-Beispiel im Repository ergänzt Healthcheck, begrenzte Logs und weitere Härtung.
+Die mitgelieferte Compose-Datei enthält einen Healthcheck, begrenzte Logs und ein schreibgeschütztes Container-Dateisystem.
 
 == Einmal anmelden und starten ==
 <syntaxhighlight lang="bash">
@@ -78,7 +67,7 @@ docker compose up -d
 docker compose logs -f bmw-mqtt-bridge
 </syntaxhighlight>
 
-Öffne den vom Helfer ausgegebenen Link und bestätige den angezeigten Gerätecode bei BMW. Die Tokens landen im Volume unter <code>/app/token/tokens.json</code>. Bei späteren Starts bleibt die Anmeldung erhalten, solange die Zugangsdaten gültig sind. Zum Beenden der Logansicht drückst du Strg+C; der Container läuft weiter.
+Öffne den vom Helfer ausgegebenen Link und bestätige den angezeigten Gerätecode bei BMW. Die Tokens landen im Volume unter <code>/app/token/tokens.json</code>. Bei späteren Starts bleibt die Anmeldung erhalten, solange die Zugangsdaten gültig sind. Prüfe mit <code>docker compose ps</code> den Zustand des Dienstes und im Log die Verbindungen zu BMW und zum lokalen Broker. Zum Beenden der Logansicht drückst du Strg+C; der Container läuft weiter.
 
 Betreibe nur eine Bridge pro BMW-Zugang beziehungsweise gemeinsamem Tokenbestand. Für eine erneute Anmeldung zuerst den laufenden Dienst stoppen:
 <syntaxhighlight lang="bash">
@@ -88,7 +77,7 @@ docker compose up -d
 </syntaxhighlight>
 
 == Welche MQTT-Ausgaben gibt es? ==
-Standardmäßig veröffentlicht die Bridge vollständige Nachrichten unter <code>bmw/raw/&lt;VIN&gt;/&lt;eventName&gt;</code> sowie auf dem Legacy-Pfad <code>bmw/&lt;VIN&gt;/&lt;eventName&gt;</code>. Optional lassen sich einzelne Felder aufteilen:
+Standardmäßig veröffentlicht die Bridge vollständige Nachrichten unter <code>bmw/raw/&lt;VIN&gt;/&lt;eventName&gt;</code> sowie auf dem Legacy-Pfad <code>bmw/&lt;VIN&gt;/&lt;eventName&gt;</code>. Einzelne Felder lassen sich mit der folgenden Einstellung auf eigene Topics aufteilen. In der mitgelieferten <code>.env.example</code> ist diese Einstellung bereits aktiviert:
 <syntaxhighlight lang="ini">
 BMB_MQTT_SPLIT_TOPICS=1
 </syntaxhighlight>
@@ -129,6 +118,10 @@ Verwende je UID einen Installationsweg. Die Fahrzeugkarte lässt sich auf einer 
 Die Widgets unterstützen unter anderem Reichweite, Akku oder Tank, Verriegelung, Ladeinformationen und ausgewählte Fenster-/Türzustände. Nicht eingerichtete Messwerte werden ausgeblendet; unbekannte Zustände bleiben unbekannt. Reifendruck und Wallboxleistung haben dokumentierte Einheitenumrechnungen. Die Wallboxleistung stammt aus einem separat gewählten Leistungs-Item deines Strommessers und wird nicht von der Bridge erzeugt.
 
 == Update ==
+=== Bestehende Compose-Datei umstellen ===
+Eine bestehende <code>docker-compose.yml</code> kannst du mit <code>docker compose -f docker-compose.yml</code> weiterverwenden. Für den Wechsel auf <code>compose.yml</code> sichere zuerst die bisherige Datei, die <code>.env</code> und das Token-Volume. Übernimm lokale Einstellungen wie Broker-Netzwerk und Zertifikatsmounts. Behalte das Verzeichnis, den Compose-Projektnamen, die bestehende <code>.env</code> und den Mount <code>data_bmb_token:/app/token</code> bei. Prüfe die neue Konfiguration mit <code>docker compose -f compose.yml config --quiet</code>. Solange beide Dateien im Verzeichnis liegen, gib die gewünschte Datei mit <code>-f</code> an. Gültige Tokens im bestehenden Volume werden wiederverwendet.
+
+=== Image aktualisieren ===
 Sichere zuerst Konfiguration und Token-Volume. Für eine gezielte Version setze <code>BMB_VERSION</code> in der <code>.env</code> auf einen tatsächlich veröffentlichten Image-Tag ohne führendes <code>v</code>. Danach:
 <syntaxhighlight lang="bash">
 docker compose pull
@@ -149,12 +142,12 @@ mkdir -p backups
 docker compose stop bmw-mqtt-bridge
 docker compose run --rm --no-deps -T --entrypoint tar bmw-mqtt-bridge \
   -C /app/token -czf - . > backups/token-volume.tar.gz
-tar -czf backups/config.tar.gz .env docker-compose.yml
+tar -czf backups/config.tar.gz .env compose.yml
 tar -tzf backups/token-volume.tar.gz
 docker compose start bmw-mqtt-bridge
 </syntaxhighlight>
 
-Prüfe nach jedem Befehl den Erfolg. Ein fehlgeschlagener Export kann eine leere Datei hinterlassen. Eigene Zertifikatsdateien zusätzlich sichern.
+Bei einer älteren Installation verwende im Archivbefehl den tatsächlichen Dateinamen. Prüfe nach jedem Befehl den Erfolg. Ein fehlgeschlagener Export kann eine leere Datei hinterlassen. Eigene Zertifikatsdateien zusätzlich sichern.
 
 Zum Wiederherstellen zuerst die Konfiguration zurückspielen und ein '''leeres''' Token-Volume verwenden. Die Bridge muss gestoppt sein. Der folgende Befehl schreibt in das konfigurierte Volume:
 <syntaxhighlight lang="bash">

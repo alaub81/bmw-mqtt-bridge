@@ -1,0 +1,252 @@
+name: Verify and publish one image version
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      refresh:
+        required: true
+        type: boolean
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    outputs:
+      commit: ${{ steps.plan.outputs.commit }}
+      context: ${{ steps.plan.outputs.context }}
+      amd64: ${{ steps.plan.outputs.amd64 }}
+      arm64: ${{ steps.plan.outputs.arm64 }}
+    env:
+      TAG: ${{ inputs.tag }}
+      REFRESH: ${{ inputs.refresh }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify successful main CI for the exact tag commit
+        if: '!inputs.refresh'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          test "$sha" = "$(git rev-parse HEAD)"
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$sha&per_page=100")
+          run=$(jq -er --arg sha "$sha" '
+            [.workflow_runs[] | select(.head_sha == $sha and .head_branch == "main" and
+              .event == "push" and .status == "completed" and .conclusion == "success")][0].id
+          ' <<<"$runs")
+          [[ "$run" =~ ^[0-9]+$ ]]
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100")
+          jq -e 'any(.jobs[]; .name == "CI required" and .conclusion == "success")' <<<"$jobs" >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          path: release-source
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ github.token }}
+      - name: Plan build or digest reuse
+        id: plan
+        run: ./tools/plan_release_image.sh "$TAG" "ghcr.io/${GITHUB_REPOSITORY,,}" "$REFRESH" release-source
+
+  check:
+    needs: [plan]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: amd64
+            runner: ubuntu-24.04
+          - platform: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      TAG: ${{ inputs.tag }}
+      PLATFORM: ${{ matrix.platform }}
+      REUSE: ${{ needs.plan.outputs[matrix.platform] }}
+      LOCAL_IMAGE: bmw-mqtt-bridge:checked
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          path: release-source
+          persist-credentials: false
+      - uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6  # v5.7.0
+        with:
+          daemon-config: '{"features":{"containerd-snapshotter":true}}'
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4
+        if: env.REUSE != ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ github.token }}
+      - name: Build the platform image as an OCI archive
+        if: env.REUSE == ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7
+        with:
+          context: release-source/${{ needs.plan.outputs.context }}
+          platforms: linux/${{ matrix.platform }}
+          outputs: type=oci,name=${{ env.LOCAL_IMAGE }},dest=${{ runner.temp }}/image.tar
+          pull: true
+          no-cache: ${{ inputs.refresh }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=release-${{ matrix.platform }}
+          cache-to: type=gha,scope=release-${{ matrix.platform }},mode=max
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.plan.outputs.commit }}
+            org.opencontainers.image.version=${{ inputs.tag }}
+            org.opencontainers.image.title=BMW MQTT Bridge
+            org.opencontainers.image.licenses=MIT
+      - name: Load and verify the exact platform image
+        id: image
+        run: |
+          image="$LOCAL_IMAGE"
+          if [[ -n "$REUSE" ]]; then
+            digest="$REUSE"
+            image="ghcr.io/${GITHUB_REPOSITORY,,}@$digest"
+            docker pull --platform "linux/$PLATFORM" "$image"
+          else
+            mkdir -- "$RUNNER_TEMP/layout"
+            tar -xf "$RUNNER_TEMP/image.tar" -C "$RUNNER_TEMP/layout"
+            digest=$(./tools/oci_platform_digest.sh "$RUNNER_TEMP/layout" "$PLATFORM")
+            docker load -i "$RUNNER_TEMP/image.tar"
+          fi
+          loaded=$(docker image inspect --platform "linux/$PLATFORM" --format '{{.Descriptor.Digest}}' "$image")
+          test "$loaded" = "$digest"
+          printf 'digest=%s\nreference=%s\n' "$digest" "$image" >>"$GITHUB_OUTPUT"
+      - name: Check runtime without production credentials
+        env:
+          IMAGE: ${{ steps.image.outputs.reference }}
+        run: |
+          if [[ -x release-source/tests/container-hardening-check.sh ]]; then
+            release-source/tests/container-hardening-check.sh "$IMAGE"
+          else
+            docker run --rm --network none --entrypoint /bin/sh "$IMAGE" -ec '
+              test -x /app/bmw_mqtt_bridge
+              ldd /app/bmw_mqtt_bridge
+            '
+          fi
+      - name: Scan the exact platform image
+        if: always() && steps.image.outcome == 'success'
+        uses: ./.github/actions/trivy-image
+        with:
+          name: trivy-release-${{ inputs.tag }}-${{ matrix.platform }}
+          source: docker
+          image: ${{ steps.image.outputs.reference }}
+          code-scanning: ${{ !github.event.repository.private }}
+      - name: Record the successful platform check
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: printf '%s\n' "$DIGEST" >"$RUNNER_TEMP/checked-digest"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: checked-${{ inputs.tag }}-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/image.tar
+            ${{ runner.temp }}/checked-digest
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: [check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_digest: ${{ steps.publish.outputs.image_digest }}
+      is_latest: ${{ steps.publish.outputs.is_latest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y skopeo
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: checked-${{ inputs.tag }}-amd64
+          path: ${{ runner.temp }}/checked/amd64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: checked-${{ inputs.tag }}-arm64
+          path: ${{ runner.temp }}/checked/arm64
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ github.token }}
+      - name: Publish verified platform digests and version aliases
+        id: publish
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          candidate="checked-${TAG#v}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          ./tools/publish_release_image.sh "$RUNNER_TEMP/checked" "ghcr.io/${GITHUB_REPOSITORY,,}" "$TAG" "$candidate"
+
+  release_notes:
+    needs: [publish]
+    if: '!inputs.refresh'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag }}
+      DIGEST: ${{ needs.publish.outputs.image_digest }}
+      IS_LATEST: ${{ needs.publish.outputs.is_latest }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Publish release notes while preserving existing notes and drafts
+        run: |
+          releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")
+          existing=$(jq -r --arg tag "$TAG" 'any(.[][]; .tag_name == $tag)' <<<"$releases")
+          if [[ "$existing" == true ]]; then
+            echo "Existing release or draft preserved."
+            exit 0
+          fi
+          test "$existing" = false
+          test "$IS_LATEST" = true || test "$IS_LATEST" = false
+          python3 tools/create_release_notes.py --tag "$TAG" --repository "$GITHUB_REPOSITORY" \
+            --image-digest "$DIGEST" --output "$RUNNER_TEMP/release-notes.md"
+          gh release create "$TAG" --verify-tag --title "BMW MQTT Bridge $TAG" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" --latest="$IS_LATEST"

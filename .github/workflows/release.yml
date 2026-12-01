@@ -1,376 +1,75 @@
-name: Release (build & push)
+name: Release (checked multi-platform image)
 
-'on':
+on:
   push:
-    tags:
-      - 'v*.*.*'            # SemVer tags
+    tags: ['v*.*.*']
+  schedule:
+    - cron: '0 1 * * 2'
   workflow_dispatch:
     inputs:
-      rebuild_tags:
-        description: 'Rebuild last N tags'
-        required: false
-        default: false
-        type: boolean
-      num_tags:
-        description: 'How many recent tags to rebuild'
-        required: false
-        default: 2
-        type: number
-  schedule:
-    - cron: '0 1 * * 2'     # Tuesday at 01:00 UTC
+      refresh_tag:
+        description: 'Existing stable Git tag to refresh. Leave empty to retry a tag release.'
+        type: string
 
 permissions:
   contents: read
-  packages: write
-  id-token: write
-  security-events: write
 
 concurrency:
-  group: release-${{ github.event_name == 'schedule' && 'schedule' || github.ref }}
+  group: bmw-mqtt-bridge-release
   cancel-in-progress: false
 
 jobs:
-  # (A) Rebuild tags on schedule or when requested manually (rebuild_tags=true)
-  select-tags:
-    if: ${{ github.event_name == 'schedule' || inputs.rebuild_tags }}
-    runs-on: ubuntu-latest
+  select:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
-      tags_json: ${{ steps.out.outputs.tags_json }}
-      latest_tag: ${{ steps.out.outputs.latest_tag }}
+      targets: ${{ steps.tags.outputs.targets }}
+      refresh: ${{ steps.tags.outputs.refresh }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0
-
-      - id: out
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          num="${{ inputs.num_tags }}"
-          [ -z "${num}" ] && num=2
-          [[ "${num}" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid num_tags: ${num}" >&2; exit 1; }
-
-          TAGS="$(git tag --list 'v*.*.*' --sort=-v:refname \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-            | sed -n "1,${num}p" || true)"
-          printf 'Selected tags:\n%s\n' "${TAGS}"
-
-          if [ -z "${TAGS}" ]; then
-            echo 'tags_json=[]' >> "$GITHUB_OUTPUT"
-            echo 'latest_tag=' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # Convert tags to JSON
-          JSON_TAGS="$(printf '%s\n' "${TAGS}" | jq -R . | jq -s -c .)"
-          echo "tags_json=${JSON_TAGS}" >> "$GITHUB_OUTPUT"
-
-          # Latest tag is the first line of the sorted list
-          LATEST_TAG="$(printf '%s\n' "${TAGS}" | sed -n '1p')"
-          echo "latest_tag=${LATEST_TAG}" >> "$GITHUB_OUTPUT"
-
-  rebuild:
-    needs: select-tags
-    if: ${{ needs.select-tags.outputs.tags_json != '' && needs.select-tags.outputs.tags_json != '[]' }}
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        tag: ${{ fromJSON(needs.select-tags.outputs.tags_json) }}
-        image:
-          - name: 'bmw-mqtt-bridge'
-            dockerfile: 'resources/bmw-mqtt-bridge/Dockerfile'
-            context: 'resources/bmw-mqtt-bridge'
-
-    steps:
-      - name: Checkout at tag
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ matrix.tag }}
-          fetch-depth: 0
-
-      - name: Resolve image build context
-        id: build_paths
+          persist-credentials: false
+      - name: Select stable tags
+        id: tags
         env:
-          DOCKERFILE: ${{ matrix.image.dockerfile }}
-          BUILD_CONTEXT: ${{ matrix.image.context }}
+          REFRESH_TAG: ${{ inputs.refresh_tag }}
         shell: bash
         run: |
-          set -euo pipefail
-          dockerfile="$DOCKERFILE"
-          context="$BUILD_CONTEXT"
-          # Historical tags still use the previous root-level build context.
-          if [[ ! -f "$dockerfile" ]]; then
-            dockerfile=Dockerfile
-            context=.
-          fi
-          test -f "$dockerfile"
-          test -d "$context"
-          {
-            echo "dockerfile=$dockerfile"
-            echo "context=$context"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Compute semver tags (strip v + major/minor)
-        id: semver
-        shell: bash
-        run: |
-          set -euo pipefail
-          v="${{ matrix.tag }}"
-          v="${v#v}"                 # v1.45.1 -> 1.45.1
-
-          IFS='.' read -r major minor patch _extra <<< "$v"
-          if [[ -z "${major:-}" || -z "${minor:-}" || -z "${patch:-}" ]]; then
-            echo "Tag is not x.y.z: '$v'" >&2
-            exit 1
-          fi
-
-          {
-            echo "full=$v"
-            echo "minor=$major.$minor"
-            echo "major=$major"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Login to GHCR
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Docker meta (rebuild tag + aliases)
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image.name }}
-          flavor: |
-            latest=false
-          tags: |
-            type=raw,value=${{ steps.semver.outputs.full }}
-            type=raw,value=${{ steps.semver.outputs.minor }},enable=${{ matrix.tag == needs.select-tags.outputs.latest_tag }}
-            type=raw,value=${{ steps.semver.outputs.major }},enable=${{ matrix.tag == needs.select-tags.outputs.latest_tag }}
-            type=raw,value=latest,enable=${{ matrix.tag == needs.select-tags.outputs.latest_tag }}
-          labels: |
-            org.opencontainers.image.source=${{ github.repository }}
-
-      # Build for amd64 to scan the image without pushing it
-      - name: Build (scan image)
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ steps.build_paths.outputs.context }}
-          file: ${{ steps.build_paths.outputs.dockerfile }}
-          pull: true               # refresh the base image
-          push: false
-          load: true
-          platforms: linux/amd64
-          tags: scan:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Trivy FS (SARIF)
-        uses: aquasecurity/trivy-action@v0.36.0
-        continue-on-error: true
-        with:
-          scan-type: fs
-          format: sarif
-          output: trivy-fs.sarif
-          ignore-unfixed: false
-          severity: 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL'
-          exit-code: '0'
-
-      - name: Upload FS SARIF
-        if: ${{ always() && github.event.repository.private == false && hashFiles('trivy-fs.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@v4
-        with:
-          sarif_file: trivy-fs.sarif
-          category: trivy-fs-rebuild-${{ matrix.image.name }}-${{ matrix.tag }}
-
-      - name: Trivy Image (SARIF)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: scan:${{ github.sha }}
-          format: sarif
-          output: trivy-rebuild.sarif
-          severity: 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL'
-          ignore-unfixed: false
-          exit-code: '0'
-
-      - name: Trivy Image (gate)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: scan:${{ github.sha }}
-          format: table
-          exit-code: '1'
-          ignore-unfixed: true
-          severity: 'HIGH,CRITICAL'
-
-      - name: Upload Image SARIF
-        if: ${{ always() && github.event.repository.private == false && hashFiles('trivy-rebuild.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@v4
-        with:
-          sarif_file: trivy-rebuild.sarif
-          category: trivy-image-rebuild-${{ matrix.image.name }}-${{ matrix.tag }}
-
-      - name: Build & Push (multi-arch, overwrite tag)
-        if: ${{ success() }}
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ steps.build_paths.outputs.context }}
-          file: ${{ steps.build_paths.outputs.dockerfile }}
-          platforms: linux/amd64,linux/arm64
-          pull: true
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  # (B) Standard release on tag push
-  release:
-    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        image:
-          - name: 'bmw-mqtt-bridge'
-            dockerfile: 'resources/bmw-mqtt-bridge/Dockerfile'
-            context: 'resources/bmw-mqtt-bridge'
-
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Check whether this is the newest stable release
-        id: release_tag
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-            echo "Only stable vMAJOR.MINOR.PATCH tags are supported: $GITHUB_REF_NAME" >&2
-            exit 1
-          }
-          tags="$(git tag --list 'v*.*.*' --sort=-v:refname)"
-          latest_tag="$(printf '%s\n' "$tags" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed -n '1p' || true)"
-          if [ "$GITHUB_REF_NAME" = "$latest_tag" ]; then
-            echo 'is_latest=true' >> "$GITHUB_OUTPUT"
+          stable='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          refresh=false
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            refresh=true
+            tags=$(git tag --sort=-version:refname | awk -v stable="$stable" '$0 ~ stable && ++count <= 2')
           else
-            echo 'is_latest=false' >> "$GITHUB_OUTPUT"
+            tag="$GITHUB_REF_NAME"
+            if [[ -n "$REFRESH_TAG" ]]; then
+              tag="$REFRESH_TAG"
+              refresh=true
+            else
+              test "$GITHUB_REF_TYPE" = tag
+            fi
+            [[ "$tag" =~ $stable ]]
+            git rev-parse --verify "refs/tags/$tag^{commit}" >/dev/null
+            tags="$tag"
           fi
-          echo "Newest stable tag: ${latest_tag:-none}; current tag: $GITHUB_REF_NAME"
+          targets=$(jq -nc --arg tags "$tags" '$tags | split("\n") | map(select(length > 0))')
+          printf 'refresh=%s\ntargets=%s\n' "$refresh" "$targets" >>"$GITHUB_OUTPUT"
 
-      - name: Login to GHCR
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Docker meta (semver without v; aliases only for newest release)
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image.name }}
-          flavor: |
-            latest=false
-          tags: |
-            # Convert v1.2.3 to 1.2.3
-            type=semver,pattern={{version}},prefix=
-            type=semver,pattern={{major}}.{{minor}},prefix=,enable=${{ steps.release_tag.outputs.is_latest }}
-            type=semver,pattern={{major}},prefix=,enable=${{ steps.release_tag.outputs.is_latest }}
-            type=raw,value=latest,enable=${{ steps.release_tag.outputs.is_latest }}
-          labels: |
-            org.opencontainers.image.source=${{ github.repository }}
-
-      # Build for amd64 before scanning
-      - name: Pre-build (load for scan)
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ matrix.image.context }}
-          file: ${{ matrix.image.dockerfile }}
-          pull: true
-          push: false
-          load: true
-          platforms: linux/amd64
-          tags: scan:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Trivy Image (SARIF)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: scan:${{ github.sha }}
-          format: sarif
-          output: trivy-release.sarif
-          severity: 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL'
-          ignore-unfixed: false
-          exit-code: '0'
-          hide-progress: true
-
-      - name: Trivy Image (enforce severity)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: scan:${{ github.sha }}
-          severity: 'HIGH,CRITICAL'
-          ignore-unfixed: true
-          exit-code: '1'
-          hide-progress: true
-
-      - name: Upload Image SARIF
-        if: ${{ always() && github.event.repository.private == false && hashFiles('trivy-release.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@v4
-        with:
-          sarif_file: trivy-release.sarif
-          category: trivy-image-release-${{ matrix.image.name }}
-
-      - name: Build & Push (multi-arch)
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ matrix.image.context }}
-          file: ${{ matrix.image.dockerfile }}
-          platforms: linux/amd64,linux/arm64
-          pull: true
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  release-notes:
-    name: Prepare readable release notes
-    needs: release
-    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: ubuntu-latest
+  release:
+    needs: [select]
+    if: needs.select.outputs.targets != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        tag: ${{ fromJSON(needs.select.outputs.targets) }}
     permissions:
+      actions: read
       contents: write
-    steps:
-      - uses: actions/checkout@v7
-      - name: Create draft notes only when no release exists
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Preserve all existing release text, including manually prepared drafts.
-          releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')"
-          if printf '%s\n' "$releases" | grep -Fxq "$RELEASE_TAG"; then
-            echo 'Existing release preserved.'
-            exit 0
-          fi
-          gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes \
-            --title "$RELEASE_TAG"
+      packages: write
+      security-events: write
+    uses: ./.github/workflows/release-image.yml
+    with:
+      tag: ${{ matrix.tag }}
+      refresh: ${{ needs.select.outputs.refresh == 'true' }}

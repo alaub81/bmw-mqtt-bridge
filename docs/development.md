@@ -9,29 +9,28 @@ Clone the repository and configure your local `.env`:
 ```bash
 git clone https://github.com/alaub81/bmw-mqtt-bridge.git
 cd bmw-mqtt-bridge
-cp docker-compose.example.yml docker-compose.yml
-cp .env.sample .env
+cp .env.example .env
 chmod 600 .env
 ```
 
 Set your BMW IDs and MQTT connection settings, then build and authenticate:
 
 ```bash
-docker compose -f docker-compose.dev.yml build
-docker compose -f docker-compose.dev.yml stop bmw-mqtt-bridge
-docker compose -f docker-compose.dev.yml run --rm -it bmw-mqtt-bridge ./bmw_flow.sh
-docker compose -f docker-compose.dev.yml up -d --build
-docker compose -f docker-compose.dev.yml logs -f bmw-mqtt-bridge
+docker compose -f compose.dev.yml build
+docker compose -f compose.dev.yml stop bmw-mqtt-bridge
+docker compose -f compose.dev.yml run --rm -it bmw-mqtt-bridge ./bmw_flow.sh
+docker compose -f compose.dev.yml up -d --build
+docker compose -f compose.dev.yml logs -f bmw-mqtt-bridge
 ```
 
-`docker-compose.dev.yml` inherits the runtime settings, healthcheck and token
-mount from `docker-compose.example.yml` through
+`compose.dev.yml` inherits the runtime settings, healthcheck and token
+mount from `compose.yml` through
 [Compose extends](https://docs.docker.com/compose/how-tos/multiple-compose-files/extends/).
 It builds the local `resources/bmw-mqtt-bridge/Dockerfile` as `bmw-mqtt-bridge:dev` with `pull_policy: build`,
 so development uses your working tree regardless of `BMB_VERSION`. Only the
 top-level volume declaration is repeated because `extends` does not inherit it.
-Always include `-f docker-compose.dev.yml` for development commands, including
-`stop`, `down`, `run` and `logs`. Plain `docker compose` uses your copied `docker-compose.yml` for the GHCR deployment.
+Always include `-f compose.dev.yml` for development commands, including
+`stop`, `down`, `run` and `logs`. Plain `docker compose` uses `compose.yml` for the GHCR deployment.
 
 Both configurations share the same project volume when run from the same
 directory. Skip authentication when valid tokens are already present, and run
@@ -40,7 +39,7 @@ only one bridge per BMW account/token volume.
 After code changes, rebuild and replace the development container:
 
 ```bash
-docker compose -f docker-compose.dev.yml up -d --build --force-recreate
+docker compose -f compose.dev.yml up -d --build --force-recreate
 ```
 
 ## Lint checks
@@ -77,10 +76,8 @@ python3 -m venv .lint-venv
 ./tests/linter-check.sh
 ```
 
-CI defines separate linter steps in `.github/workflows/ci.yml` and does not
-invoke `tests/linter-check.sh`. Python
-package versions are pinned in `tests/requirements-lint.txt`, and native tool
-versions/checksums in `lint-tools.json`.
+CI calls the same lint entry point. Python packages are pinned in
+`tests/requirements-lint.txt`; native versions and checksums are in `lint-tools.json`.
 The lint script automatically adds project-local tool directories to PATH.
 
 ### File coverage
@@ -100,8 +97,8 @@ installed dependencies are excluded, so the check does not inspect local secrets
 | Python scripts and tests | Ruff |
 | C++ source and project headers | Cppcheck, C++17, default configuration |
 | JSON configuration and manifests | JSON syntax and duplicate keys |
-| `.env.sample` | Assignment syntax and duplicate keys; no shell execution |
-| Markdown documentation and issue templates | PyMarkdown |
+| `.env.example` | Assignment syntax and duplicate keys; no shell execution |
+| Markdown documentation and issue templates | PyMarkdown and local link checks |
 
 The vendored `resources/bmw-mqtt-bridge/src/json.hpp` receives text encoding/newline/merge-marker
 checks and is parsed as an include during C++ analysis. Its upstream formatting
@@ -130,31 +127,52 @@ Run regression tests with the shared local/CI entrypoint:
 
 ## CI and container releases
 
-`.github/workflows/ci.yml` defines individual linter steps: Hadolint,
-ShellCheck, yamllint, actionlint, Ruff, Cppcheck and PyMarkdown. It also checks
-text hygiene, JSON and dotenv examples. CI validates Compose, builds the bridge
-image and scans it with Trivy. The offline regression suite remains a separate
-job using `./tests/test-check.sh`.
+CI always runs lint and redacted secret scanning. The diff plan selects Compose
+validation, offline regressions, sanitizers, the two isolated integration tests
+and image checks. Documentation changes run lint and Compose validation. Unknown
+or unresolvable diffs run all checks. `CI required` validates that each planned job
+succeeded and that each unplanned job was skipped. Image checks run on native
+Linux amd64 and arm64 runners.
 
-`.github/workflows/release.yml` builds and publishes only this project's
-`resources/bmw-mqtt-bridge/Dockerfile` to `ghcr.io/<repository-owner>/bmw-mqtt-bridge` for `linux/amd64`
-and `linux/arm64`. Push a stable version tag to release a container:
+After `CI required` passes on the exact commit pushed to `main`, tag that commit
+with the next unused stable version:
 
 ```bash
 git tag v1.2.3
 git push origin v1.2.3
 ```
 
-Use the next unused version for your project. The versioned image tag is `1.2.3`.
-The newest stable release also updates `1.2`, `1` and `latest`. The workflow
-retains the template's weekly rebuild of recent tags and its manual rebuild
-option; older rebuilds do not overwrite the newest release's aliases. Critical,
-fixable Trivy findings prevent publication. No BMW credentials are needed to
-build or publish the image.
+The release workflow builds platform archives or reuses verified platform
+digests from the previous reachable stable release when the image inputs match.
+Both platforms run a container check and a fresh vulnerability gate. GHCR
+receives the exact checked digests. The complete JSON and SARIF reports are
+retained for seven days, including when fixable HIGH or CRITICAL findings fail
+the gate. The versioned image uses the tag without `v`. Minor and major aliases
+follow the highest eligible release in each version line, and `latest` follows
+the highest stable release. Releases and refreshes share a concurrency group.
 
-Dependabot is the sole dependency update bot, configured in
-`.github/dependabot.yml`. It checks GitHub Actions and Docker dependencies weekly.
-The active workflows live exclusively in `.github/workflows/`.
+A successful tag release creates commit-based GitHub Release notes with the
+published image digest. Existing releases and drafts are preserved. Preview
+the notes locally with Python 3.12 or later:
+
+```bash
+python3 tools/create_release_notes.py --tag v1.1.8 --output /tmp/bmb-release-notes.md
+```
+
+The weekly refresh selects the two newest stable tags. Each must already
+have a published versioned image. The refresh uses a fresh base image
+and package installation. To refresh one existing tag, dispatch the release
+workflow from `main` with `refresh_tag` set to that tag. Refreshes retain the
+historical Dockerfile layout where applicable and do not create release notes.
+The security workflow scans the published `latest` platform digests and Git
+history separately. The history scan ignores one exact historical finding
+for a transient MariaDB test container in an old MediaWiki CI template.
+No BMW credentials are needed for these jobs.
+
+Renovate owns regular dependency updates. Dependabot alerts and security updates
+are configured separately in GitHub. Native lint tool updates require Dashboard approval to open a PR. Update the
+matching version, artifact names and checksums together before merging. The
+project has no Supercronic dependency.
 
 ## Pre-deployment tests
 
@@ -162,7 +180,7 @@ Run both checks before building and starting a local development container:
 
 ```bash
 ./tests/linter-check.sh && ./tests/test-check.sh && \
-  docker compose -f docker-compose.dev.yml up -d --build --force-recreate
+  docker compose -f compose.dev.yml up -d --build --force-recreate
 ```
 
 `tests/test-check.sh` runs all tests under `tests/` from any working directory. It uses

@@ -15,8 +15,8 @@ class LivenessTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('docker'), 'Compose unavailable')
     def test_compose_heartbeat_and_process_check(self):
         env = dict(os.environ, BMB_BMW_CLIENT_ID='test-client', BMB_BMW_GCID='test-BMB_BMW_GCID')
-        result = subprocess.run(['docker', 'compose', '--env-file', '.env.sample',
-                                 '-f', 'docker-compose.example.yml', 'config', '--format', 'json'], cwd=ROOT, env=env,
+        result = subprocess.run(['docker', 'compose', '--env-file', '.env.example',
+                                 '-f', 'compose.yml', 'config', '--format', 'json'], cwd=ROOT, env=env,
                                 text=True, capture_output=True, check=True)
         health = json.loads(result.stdout)['services']['bmw-mqtt-bridge']['healthcheck']
         self.assertEqual(health['test'][0], 'CMD-SHELL')

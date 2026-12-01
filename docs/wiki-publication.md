@@ -12,7 +12,9 @@ CarData anmelden, Widgets nutzen sowie Updates, Backup und Fehler beheben.
 ## Copy-ready article
 
 [lhlab-article.mediawiki](lhlab-article.mediawiki) contains the complete MediaWiki
-source. Its opening paragraph can also be used as the article introduction.
+source for the German LHlab publication. Its opening paragraph can also be used
+as the article introduction. Publish after `compose.yml` and `.env.example` are
+available on the default branch.
 
 ## Article image
 

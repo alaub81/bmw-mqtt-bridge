@@ -1,7 +1,16 @@
+# Send only production build inputs to Docker.
+**
+!Dockerfile
+!.dockerignore
+!compile.sh
+!docker-entrypoint.sh
+!bmw_flow.sh
+!src/
+!src/**
+
 .git
 .env
 .env.*
-!.env.sample
 data/
 secrets/
 site/

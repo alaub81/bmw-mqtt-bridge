@@ -8,18 +8,55 @@ on:
 
 permissions:
   contents: read
-  security-events: write
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      offline: ${{ steps.diff.outputs.offline }}
+      sanitizers: ${{ steps.diff.outputs.sanitizers }}
+      image: ${{ steps.diff.outputs.image }}
+      mqtt: ${{ steps.diff.outputs.mqtt }}
+      http: ${{ steps.diff.outputs.http }}
+      compose: ${{ steps.diff.outputs.compose }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify committed changes
+        id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 tools/ci_plan.py "$BASE_SHA" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: '3.12'
+      - name: Scan committed changes with redaction
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: ./tools/scan_git_history.sh "$BASE_SHA" "$GITHUB_SHA"
+
   lint:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
           python-version: '3.12'
       - name: Install pinned CLI linters
@@ -31,129 +68,74 @@ jobs:
           .lint-venv/bin/python tests/install_lint_tools.py
           echo "$GITHUB_WORKSPACE/.lint-venv/bin" >> "$GITHUB_PATH"
           echo "$GITHUB_WORKSPACE/.lint-tools/bin" >> "$GITHUB_PATH"
-      - name: Hadolint Alpine
-        uses: hadolint/hadolint-action@v3.5.0
-        with:
-          dockerfile: resources/bmw-mqtt-bridge/Dockerfile
-          config: .hadolint.yaml
-          failure-threshold: warning
-      - name: ShellCheck
-        uses: ludeeus/action-shellcheck@2.0.0
-        with:
-          scandir: .
-          version: v0.11.0
-          ignore_paths: .lint-tools .lint-venv
-      - name: Yamllint
-        uses: ibiqlik/action-yamllint@v3
-        with:
-          config_file: .yamllint.yaml
-          file_or_dir: .
-          strict: true
-      - name: Actionlint
-        run: actionlint -pyflakes=
-      - name: Ruff
-        shell: bash
-        run: |
-          mapfile -d '' sources < <(git ls-files -z '*.py')
-          test "${#sources[@]}" -gt 0
-          ruff check --config ruff.toml "${sources[@]}"
-      - name: Cppcheck
-        timeout-minutes: 3
-        shell: bash
-        run: |
-          mapfile -d '' sources < <(git ls-files -z '*.cpp' '*.cc' '*.cxx' '*.h' '*.hpp' ':(exclude)resources/bmw-mqtt-bridge/src/json.hpp')
-          test "${#sources[@]}" -gt 0
-          cppcheck --std=c++17 --check-level=normal --report-progress \
-            --enable=warning,performance,portability --error-exitcode=1 \
-            --inline-suppr --max-configs=1 --suppress=missingIncludeSystem \
-            --suppress=toomanyconfigs --suppress=normalCheckLevelMaxBranches \
-            '--suppress=*:resources/bmw-mqtt-bridge/src/json.hpp' "${sources[@]}"
-      - name: Markdown
-        shell: bash
-        run: |
-          mapfile -d '' docs < <(git ls-files -z '*.md')
-          test "${#docs[@]}" -gt 0
-          pymarkdown --config .pymarkdown.yaml --strict-config scan "${docs[@]}"
-      - name: Text, JSON and dotenv examples
-        run: |
-          python - <<'PY'
-          from tests.lint import check_dotenv, check_json, check_text, project_files
-          files = project_files()
-          results = [
-              check_text(files),
-              check_json([path for path in files if path.endswith('.json')]),
-              check_dotenv([path for path in files if path.endswith('.env.sample')]),
-          ]
-          raise SystemExit(0 if files and all(results) else 1)
-          PY
+      - name: Run all repository linters
+        run: ./tests/linter-check.sh
 
   compose_config:
+    needs: [plan]
+    if: needs.plan.outputs.compose == 'true'
+    timeout-minutes: 5
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - name: Validate Compose configuration
         env:
           BMB_BMW_CLIENT_ID: ci-client
           BMB_BMW_GCID: ci-account
         run: |
-          docker compose --env-file .env.sample -f docker-compose.example.yml config --quiet
-          docker compose --env-file .env.sample -f docker-compose.dev.yml config --quiet
+          docker compose --env-file .env.example -f compose.yml config --quiet
+          docker compose --env-file .env.example -f compose.dev.yml config --quiet
 
   build_and_scan:
-    runs-on: ubuntu-24.04
-    needs: [lint, compose_config]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - name: Build bridge image
-        uses: docker/build-push-action@v7
-        with:
-          context: resources/bmw-mqtt-bridge
-          file: resources/bmw-mqtt-bridge/Dockerfile
-          platforms: linux/amd64
-          load: true
-          push: false
-          pull: true
-          tags: bmw-mqtt-bridge:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-      - name: Verify non-root runtime and token-volume migration
-        run: ./tests/container-hardening-check.sh bmw-mqtt-bridge:ci
-      - name: Trivy Image (SARIF)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: bmw-mqtt-bridge:ci
-          format: sarif
-          output: trivy-ci.sarif
-          severity: 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL'
-          ignore-unfixed: false
-          exit-code: '0'
-      - name: Trivy Image (gate)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: bmw-mqtt-bridge:ci
-          format: table
-          severity: 'HIGH,CRITICAL'
-          ignore-unfixed: true
-          exit-code: '1'
-
-      - name: Upload Image SARIF
-        if: ${{ always() && github.event.repository.private == false && hashFiles('trivy-ci.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@v4
-        with:
-          sarif_file: trivy-ci.sarif
-          category: trivy-image-ci-bmw-mqtt-bridge
-
-  tests:
-    name: ${{ matrix.mode == 'standard' && 'Offline regression tests' || 'Sanitizer regression tests' }}
-    runs-on: ubuntu-24.04
+    name: Image smoke test and scan (${{ matrix.platform }})
+    needs: [plan]
+    if: needs.plan.outputs.image == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
     strategy:
       fail-fast: false
       matrix:
-        mode: [standard, sanitizers]
+        include:
+          - platform: amd64
+            runner: ubuntu-24.04
+          - platform: arm64
+            runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4
+      - name: Build bridge image
+        id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7
+        with:
+          context: resources/bmw-mqtt-bridge
+          platforms: linux/${{ matrix.platform }}
+          load: true
+          pull: true
+          tags: bmw-mqtt-bridge:ci
+          cache-from: type=gha,scope=ci-${{ matrix.platform }}
+          cache-to: type=gha,scope=ci-${{ matrix.platform }},mode=max
+      - name: Verify non-root runtime and token-volume migration
+        run: ./tests/container-hardening-check.sh bmw-mqtt-bridge:ci
+      - name: Scan the tested image
+        if: always() && steps.image.outcome == 'success'
+        uses: ./.github/actions/trivy-image
+        with:
+          name: trivy-ci-bmw-mqtt-bridge-${{ matrix.platform }}
+          source: docker
+          image: bmw-mqtt-bridge:ci
+          code-scanning: ${{ github.event_name != 'pull_request' && !github.event.repository.private }}
+
+  tests:
+    needs: [plan]
+    if: needs.plan.outputs.offline == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
           python-version: '3.12'
       - name: Install C++ test compiler
@@ -161,32 +143,68 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends g++ jq openssl nodejs
           python -m pip install PyYAML==6.0.3
-      - name: Verify generated MainUI imports
-        run: python openHAB/generate_imports.py --check
-      - name: Run pre-deployment tests
-        if: matrix.mode == 'standard'
-        run: ./tests/test-check.sh
-      - name: Run AddressSanitizer and UndefinedBehaviorSanitizer tests
-        if: matrix.mode == 'sanitizers'
-        run: bash ./tests/sanitizer-check.sh
+      - run: ./tests/test-check.sh
+
+  sanitizers:
+    needs: [plan]
+    if: needs.plan.outputs.sanitizers == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: '3.12'
+      - name: Install C++ test compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ jq openssl nodejs
+          python -m pip install PyYAML==6.0.3
+      - run: ./tests/sanitizer-check.sh
 
   mqtt_integration:
+    needs: [plan]
+    if: needs.plan.outputs.mqtt == 'true'
+    timeout-minutes: 15
     name: Real MQTT broker integration
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - name: Build isolated MQTT test image
         run: docker build -f tests/Dockerfile.integration -t bmb-mqtt-integration:test .
       - name: Test real broker lifecycle
         run: docker run --rm --network none bmb-mqtt-integration:test
 
   http_integration:
+    needs: [plan]
+    if: needs.plan.outputs.http == 'true'
     name: Slow HTTP refresh integration
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - name: Build isolated HTTP test image
         run: docker build -f tests/Dockerfile.http -t bmb-http-integration:test .
       - name: Test delayed responses, timeout and shutdown
         run: docker run --rm --network none bmb-http-integration:test
+
+  required:
+    name: CI required
+    needs: [plan, secrets, lint, tests, sanitizers, compose_config, build_and_scan, mqtt_integration, http_integration]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every planned check
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '
+            .plan.result == "success" and .lint.result == "success" and .secrets.result == "success" and
+            (. as $jobs | all(
+              {tests:"offline", sanitizers:"sanitizers", compose_config:"compose",
+               build_and_scan:"image", mqtt_integration:"mqtt", http_integration:"http"} | to_entries[];
+              [$jobs.plan.outputs[.value], $jobs[.key].result] as $pair |
+              $pair == ["true","success"] or $pair == ["false","skipped"]
+            ))
+          ' <<< "$RESULTS"

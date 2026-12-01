@@ -6,7 +6,7 @@
 
 Before you can use the bridge, you must retrieve your personal **BMW CarData identifiers**.
 
-Enter the IDs in the host `.env` copied from `.env.sample`. Obtain the IDs as
+Enter the IDs in the host `.env` copied from `.env.example`. Obtain the IDs as
 follows:
 
 1. Go to the [MyBMW website](https://www.bmw-connecteddrive.com/)
@@ -25,83 +25,25 @@ At **CARDATA STREAM** don't forget to click `Change data selection` and activate
 
 ## Quick start
 
-Install Docker with the Compose plugin and obtain your
-[BMW IDs](#get-your-bmw-ids). Create a directory with these two files.
-
-Minimal `docker-compose.yml`:
-
-```yaml
-services:
-  bmw-mqtt-bridge:
-    image: ghcr.io/alaub81/bmw-mqtt-bridge:${BMB_VERSION:-latest}
-    env_file: .env
-    volumes:
-      - data_bmb_token:/app/token
-    restart: unless-stopped
-
-volumes:
-  data_bmb_token:
-```
-
-Minimal `.env`:
-
-```dotenv
-BMB_BMW_CLIENT_ID=your-client-id
-BMB_BMW_GCID=your-account-id
-BMB_MQTT_LOCAL_HOST=192.168.1.10
-```
-
-Replace the IDs and broker address. This example uses an MQTT broker reachable
-at that address on port 1883 without authentication or TLS. Add optional settings
-to `.env` as needed; `env_file` passes them to the container. For example, a broker
-requiring authentication needs `BMB_MQTT_LOCAL_USER` and `BMB_MQTT_LOCAL_PASSWORD`.
-The application uses defaults for all other settings.
-
-Authenticate once, then start the bridge:
-
-```bash
-chmod 600 .env
-docker compose pull
-docker compose run --rm -it bmw-mqtt-bridge ./bmw_flow.sh
-docker compose up -d
-docker compose logs -f bmw-mqtt-bridge
-```
-
-Follow the BMW login instructions shown by the authentication helper. Tokens
-persist in the volume; subsequent starts do not require authentication while
-they remain valid. Connection status is published to `bmw/status` when RAW or split topics are enabled.
-
-This minimal configuration omits the Docker healthcheck. For the full configuration
-including health monitoring, copy `docker-compose.example.yml` to
-`docker-compose.yml` and `.env.sample` to `.env` as described below. Your local
-configuration files are ignored by Git. The full template explicitly forwards
-its listed settings; additional overrides such as `BMB_BMW_TOKEN_DIR` must be added
-to the service's `environment` section. See [Environment variables](#environment-variables).
+Follow the [README quick start](../README.md#quick-start) for the supported
+installation path using the published image. Existing installations should
+follow the [Compose migration instructions](operations.md#migrate-existing-compose-files).
 
 ## Docker installation
 
 ### Configuration
 
-The host only needs `docker-compose.yml` and a configured `.env`; no source code,
-compiler or local image build is required. Download the templates and copy them
-to your local configuration files:
-
-```bash
-mkdir -p bmw-mqtt-bridge
-cd bmw-mqtt-bridge
-curl -fsSLo docker-compose.example.yml https://raw.githubusercontent.com/alaub81/bmw-mqtt-bridge/main/docker-compose.example.yml
-curl -fsSLo .env.sample https://raw.githubusercontent.com/alaub81/bmw-mqtt-bridge/main/.env.sample
-cp docker-compose.example.yml docker-compose.yml
-cp .env.sample .env
-chmod 600 .env
-```
+A deployment needs `compose.yml` and a configured `.env`. The supplied Compose
+file adds health monitoring, a read-only filesystem and bounded logs. Its
+`environment` mapping forwards supported settings explicitly. Add special
+overrides such as `BMB_BMW_TOKEN_DIR` to that mapping if your deployment needs them.
 
 Edit `.env` and set `BMB_BMW_CLIENT_ID`, `BMB_BMW_GCID` and your
 local MQTT settings. `BMB_VERSION=latest` selects the newest stable release;
 use a published tag such as `BMB_VERSION=1.2.3` (without `v`) to select a version.
 An unset or empty `BMB_VERSION` also falls back to `latest`. A push to `main`
 runs CI; publishing a release requires a stable Git tag. See
-[CI and container releases](#ci-and-container-releases).
+[CI and container releases](development.md#ci-and-container-releases).
 
 Docker Compose passes the connection settings to the container
 as environment variables. The `.env` is not mounted or copied into the image.
@@ -136,7 +78,7 @@ docker compose run --rm --no-deps --user 0:0 \
 docker compose up -d bmw-mqtt-bridge
 ```
 
-For local development use `-f docker-compose.dev.yml` on every command and build
+For local development use `-f compose.dev.yml` on every command and build
 instead of pulling. Bind-mounted or custom token directories need the same
 ownership at their actual mount path. Authentication uses the same unprivileged
 user and writable token volume. No automatic root bootstrap runs on startup.
@@ -307,9 +249,9 @@ This setting is independent of the BMW OAuth `BMB_BMW_CLIENT_ID` and `BMB_MQTT_L
 
 ### Compose healthcheck
 
-The healthcheck is defined in `docker-compose.example.yml`, copied to your
-local `docker-compose.yml`, and inherited by
-`docker-compose.dev.yml`. Every 30 seconds it checks
+The healthcheck is defined in `compose.yml`, copied to your
+local `compose.yml`, and inherited by
+`compose.dev.yml`. Every 30 seconds it checks
 that PID 1 is executing `/app/bmw_mqtt_bridge` and that the heartbeat in
 `/tmp/bmw-mqtt-bridge-heartbeat` belongs to PID 1 and is no more than 90 seconds
 old. Startup grace is 30 seconds, timeout is 5 seconds, and 3 failed checks mark
@@ -457,7 +399,7 @@ Both MQTT ports must be between 1 and 65535; `BMB_MQTT_SPLIT_TOPICS`, `BMB_MQTT_
 MQTT wildcards (`+` or `#`). TLS switches accept `true` or `false`.
 Invalid log levels, cache intervals and queue limits fail startup even if Homie is disabled.
 
-The supplied `.env.sample` enables `BMB_MQTT_SPLIT_TOPICS=1`; the executable and Compose
+The supplied `.env.example` enables `BMB_MQTT_SPLIT_TOPICS=1`; the executable and Compose
 fallback default to `0` when it is not configured. The default `BMB_MQTT_LOCAL_HOST`
 is `host.docker.internal` in both Compose and the executable.
 
@@ -531,10 +473,10 @@ are recorded as `null`, rather than zero. The caller needs access to Docker and
 the container processes' `/proc` files; process-I/O permissions may require root.
 
 Copy `tests/resource_soak.py` into the directory containing your deployed
-`docker-compose.yml`, as `resource_soak.py`. First run a two-minute check:
+`compose.yml`, as `resource_soak.py`. First run a two-minute check:
 
 ```bash
-python3 resource_soak.py --compose-file docker-compose.yml \
+python3 resource_soak.py --compose-file compose.yml \
   --duration-seconds 120 --output /dev/shm/bmb-resource-soak-smoke.jsonl
 tail -n 1 /dev/shm/bmb-resource-soak-smoke.jsonl | python3 -m json.tool
 ```
@@ -550,7 +492,7 @@ pattern shown below:
 
 ```bash
 nohup python3 resource_soak.py \
-  --compose-file docker-compose.yml \
+  --compose-file compose.yml \
   --service bmw-mqtt-bridge \
   --duration-seconds 86400 \
   --interval-seconds 60 \
@@ -597,7 +539,7 @@ and `tests/summarize_soak.py` to the Linux deployment host before running:
 
 ```bash
 nohup python3 resource_soak.py \
-  --compose-file docker-compose.yml \
+  --compose-file compose.yml \
   --service bmw-mqtt-bridge \
   --bridge-version 'DEIN-IMAGE-TAG' \
   --duration-seconds 259200 --interval-seconds 60 \

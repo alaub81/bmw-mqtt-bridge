@@ -1,0 +1,61 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":dependencyDashboard"],
+  "timezone": "Europe/Berlin",
+  "schedule": ["* 0-5 * * 1"],
+  "minimumReleaseAge": "3 days",
+  "prConcurrentLimit": 3,
+  "rebaseWhen": "conflicted",
+  "ignoreUnstable": true,
+  "automerge": false,
+  "vulnerabilityAlerts": {"enabled": false},
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^lint-tools\\.json$/"],
+      "datasourceTemplate": "github-releases",
+      "matchStrings": [
+        "https://github\\.com/(?<depName>[^/]+/[^/]+)/releases/download/(?<currentValue>[^/]+)/",
+        "https://github\\.com/(?<depName>[^/]+/[^/]+)/archive/refs/tags/(?<currentValue>[^\"]+)\\.tar\\.gz"
+      ]
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/actions/trivy-image/action\\.yml$/"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "aquasecurity/trivy",
+      "matchStrings": ["\\n\\s+version: (?<currentValue>v[0-9.]+)\\b"]
+    }
+  ],
+  "packageRules": [
+    {
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "matchManagers": ["dockerfile"],
+      "matchPackageNames": ["alpine"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "Alpine build, runtime and integration images"
+    },
+    {
+      "matchManagers": ["pip_requirements"],
+      "matchFileNames": ["tests/requirements-lint.txt"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "Python lint dependencies"
+    },
+    {
+      "description": "Approve native tool PRs individually and update matching versions, assets and checksums",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["lint-tools.json"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "The stack consumes its own released image through BMB_VERSION",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/alaub81/bmw-mqtt-bridge"],
+      "enabled": false
+    }
+  ]
+}

@@ -2,42 +2,43 @@
 
 Forward BMW CarData vehicle telemetry to your own MQTT broker. Use the data in
 openHAB through Homie 4 discovery or consume JSON topics with other MQTT clients.
-Based on [dj0abr/bmw-mqtt-bridge](https://github.com/dj0abr/bmw-mqtt-bridge).
 
-## What it does
+## Features
 
 - BMW OAuth device login, persistent tokens and automatic token refresh.
 - RAW JSON, optional per-field topics and optional Homie 4 discovery.
 - Reconnect supervision, retained connection status and configurable MQTT TLS.
-- Two optional openHAB display widgets for vehicle data; no vehicle commands.
-- Docker images for amd64 and arm64, with an unprivileged runtime user.
+- Two optional openHAB widgets that display vehicle data.
+- An unprivileged container with health monitoring and bounded logs.
 
-You need Docker with Compose, a reachable MQTT broker and a BMW account with
-CarData streaming access for your vehicle. Available fields and update frequency
-depend on BMW and your selected data; cached values can be older than the last
-message. This project is an independent community bridge.
+## Requirements and compatibility
+
+You need Docker with the Compose plugin, a reachable MQTT broker, and a BMW
+account with CarData streaming access for your vehicle. The Linux images support
+amd64 and arm64, including 64-bit Raspberry Pi installations. Available fields
+and update frequency depend on BMW and the selected vehicle data. Cached values
+can be older than the last message. The bridge and widgets are read-only for
+vehicle data.
+
+For optional Homie discovery, openHAB needs a version of the MQTT binding with
+Homie 4 support.
 
 ## Quick start
 
-Install Docker with the Compose plugin and obtain your
-[BMW IDs](docs/configuration.md#get-your-bmw-ids). Create a directory with these two files.
+For a new installation, obtain your [BMW IDs](docs/configuration.md#get-your-bmw-ids)
+and download the deployment files into a dedicated directory:
 
-Minimal `docker-compose.yml`:
-
-```yaml
-services:
-  bmw-mqtt-bridge:
-    image: ghcr.io/alaub81/bmw-mqtt-bridge:${BMB_VERSION:-latest}
-    env_file: .env
-    volumes:
-      - data_bmb_token:/app/token
-    restart: unless-stopped
-
-volumes:
-  data_bmb_token:
+```bash
+mkdir bmw-mqtt-bridge
+cd bmw-mqtt-bridge
+curl -fsSLo compose.yml https://raw.githubusercontent.com/alaub81/bmw-mqtt-bridge/main/compose.yml
+curl -fsSLo .env.example https://raw.githubusercontent.com/alaub81/bmw-mqtt-bridge/main/.env.example
+cp .env.example .env
+chmod 600 .env
 ```
 
-Minimal `.env`:
+Set these values in `.env`, replacing the placeholders and using an address
+reachable from the container:
 
 ```dotenv
 BMB_BMW_CLIENT_ID=your-client-id
@@ -45,51 +46,120 @@ BMB_BMW_GCID=your-account-id
 BMB_MQTT_LOCAL_HOST=192.168.1.10
 ```
 
-Replace the IDs and broker address. This example uses an MQTT broker reachable
-at that address on port 1883 without authentication or TLS. Add optional settings
-to `.env` as needed; `env_file` passes them to the container. For example, a broker
-requiring authentication needs `BMB_MQTT_LOCAL_USER` and `BMB_MQTT_LOCAL_PASSWORD`.
-The application uses defaults for all other settings.
+This example assumes an MQTT broker on a trusted network at port 1883 without
+authentication or TLS. If your broker requires credentials, set
+`BMB_MQTT_LOCAL_USER` and `BMB_MQTT_LOCAL_PASSWORD`. Use the
+[TLS configuration](docs/configuration.md#tls-connection-to-your-own-mqtt-broker)
+for an encrypted connection with certificate verification. For a broker with a
+publicly trusted certificate, use its certificate hostname as
+`BMB_MQTT_LOCAL_HOST` and set:
 
-Authenticate once, then start the bridge:
+```dotenv
+BMB_MQTT_LOCAL_PORT=8883
+BMB_MQTT_LOCAL_TLS=true
+BMB_MQTT_LOCAL_TLS_VERIFY=true
+```
+
+Pull the image, then start the device-login helper. Open the URL it prints and
+approve the code at BMW. Start the bridge after the helper saves the tokens:
 
 ```bash
-chmod 600 .env
 docker compose pull
 docker compose run --rm -it bmw-mqtt-bridge ./bmw_flow.sh
 docker compose up -d
+docker compose ps
 docker compose logs -f bmw-mqtt-bridge
 ```
 
-Follow the BMW login instructions shown by the authentication helper. Tokens
-persist in the volume; subsequent starts do not require authentication while
-they remain valid. Connection status is published to `bmw/status` when RAW or split topics are enabled.
+Look for a running service, a healthy status after the first healthcheck, and
+successful connections to BMW and your local broker. The bridge publishes
+connection status to `bmw/status` when RAW or split output is enabled. Incoming
+telemetry depends on BMW sending a vehicle message. Press Ctrl+C to leave the
+log view.
 
-For Homie discovery add `BMB_MQTT_HOMIE=1` to `.env` before starting.
-No `.things`, JSONPath file or extra bridge configuration file is required.
-The optional widgets require Items linked to the discovered channels.
+For an existing installation, follow the
+[Compose migration and update guide](docs/operations.md#migrate-existing-compose-files).
+Keep the same project name, `.env` and `data_bmb_token` volume. Valid tokens are
+reused on startup.
 
-## Guides
+## Build and run locally
 
-- [Installation, environment variables, MQTT topics and TLS](docs/configuration.md)
-- [Updates, backup and restore](docs/operations.md)
-- [openHAB widgets and individual MainUI imports](openHAB/README.md)
-- [Development, linters and test procedures](docs/development.md)
-- [Publication check and remaining verification](docs/publication-check.md)
-- [Security reporting](SECURITY.md)
+Clone the repository for a local build:
 
-The short example has no Docker healthcheck. The optional
-[detailed Compose template](docker-compose.example.yml) adds health monitoring,
-a read-only filesystem and bounded logs; copy it to `docker-compose.yml` and
-use [.env.sample](.env.sample) for the full set of supported settings.
+```bash
+git clone https://github.com/alaub81/bmw-mqtt-bridge.git
+cd bmw-mqtt-bridge
+cp .env.example .env
+chmod 600 .env
+```
+
+Enter the same settings as in the quick start. For a fresh local project,
+build and authenticate before starting the bridge:
+
+```bash
+docker compose -f compose.dev.yml build
+docker compose -f compose.dev.yml run --rm -it bmw-mqtt-bridge ./bmw_flow.sh
+docker compose -f compose.dev.yml up -d
+docker compose -f compose.dev.yml ps
+docker compose -f compose.dev.yml logs --tail=100 bmw-mqtt-bridge
+```
+
+The development file builds `bmw-mqtt-bridge:dev` from
+`resources/bmw-mqtt-bridge/` and shares the deployment settings. Check the
+service health and broker connections as in the quick start. When switching
+an existing project in the same directory to the local build, reuse its `.env`
+and volume. Skip the login step if its tokens are valid. Run only one bridge
+per BMW login and token volume. [Development guide](docs/development.md#local-development)
+
+## MQTT output and openHAB
+
+RAW JSON is enabled by default. Set `BMB_MQTT_SPLIT_TOPICS=1` to make per-field
+topics available. The supplied `.env.example` enables this option. Verify the
+result at `bmw/vehicles/<VIN>/<property>` after BMW sends telemetry. The
+[MQTT topic reference](docs/configuration.md#mqtt-topics) covers RAW paths,
+retained messages, connection status and prefix changes.
+
+For discovery, set `BMB_MQTT_HOMIE=1` in `.env` and run
+`docker compose up -d --force-recreate`. Connect openHAB to the same broker
+and wait for the vehicle to appear in the Inbox after a valid message. Link
+the discovered channels to Items. Select those Items in the optional
+vehicle card or list widget. Discovery requires no `.things` or JSONPath files.
+[Widget installation and MainUI imports](openHAB/README.md)
+
+## Configuration and operation
+
+Use `.env` to choose the broker, output modes and image tag. The token volume
+stores BMW credentials and, when enabled, the Homie cache. Back up the volume
+and configuration before updates. To apply changed environment settings,
+recreate the container. The deployment file uses a read-only filesystem, a
+writable token volume and a RAM-backed temporary directory.
+
+- [Installation, settings, MQTT topics and TLS](docs/configuration.md)
+- [Compose migration, updates, backup and restore](docs/operations.md)
+- [Local development and test procedures](docs/development.md)
+
+## Development and checks
+
+From the repository root, run the [shared local and CI checks](docs/development.md#lint-checks):
+
+```bash
+./tests/linter-check.sh
+./tests/test-check.sh
+```
+
+## Help and security
+
+Start with the [diagnostic guide](docs/operations.md#diagnose-without-vehicle-commands).
+For a bug report, include the image version, architecture, output mode and
+redacted logs. Remove BMW and broker credentials, account IDs, VINs and
+locations. Use [SECURITY.md](SECURITY.md) to report a vulnerability privately.
+
+## Support this project
+
+If you want to support maintenance, you can [buy alaub81 a coffee](https://buymeacoffee.com/alaub81).
 
 ## License and credits
 
-[MIT](LICENSE). Original project by dj0abr; this fork is maintained by alaub81.
-
-Image build inputs live in `resources/bmw-mqtt-bridge/`, including the Dockerfile and
-its `.dockerignore`. Compose, runtime configuration and repository tooling remain
-outside the image context.
-The integration-test Dockerfiles keep their existing locations and
-repository-root contexts; their source paths follow the moved production sources.
-Release rebuilds also support the previous layout when building historical tags.
+[MIT](LICENSE). This independent community bridge is based on
+[dj0abr/bmw-mqtt-bridge](https://github.com/dj0abr/bmw-mqtt-bridge) and maintained
+by alaub81. It is not affiliated with BMW.

@@ -34,5 +34,28 @@
     "version": "2.18.0",
     "url": "https://github.com/cppcheck-opensource/cppcheck/archive/refs/tags/2.18.0.tar.gz",
     "sha256": "dc74e300ac59f2ef9f9c05c21d48ae4c8dd1ce17f08914dd30c738ff482e748f"
+  },
+  "gitleaks": {
+    "version": "8.28.0",
+    "versionFlag": "version",
+    "releaseBase": "https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/",
+    "assets": {
+      "linux-x86_64": [
+        "gitleaks_8.28.0_linux_x64.tar.gz",
+        "a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb"
+      ],
+      "linux-arm64": [
+        "gitleaks_8.28.0_linux_arm64.tar.gz",
+        "eff65261156100e5d94a6b3dec313d532fddfe19ae1590bf7a2b4f2699128356"
+      ],
+      "darwin-x86_64": [
+        "gitleaks_8.28.0_darwin_x64.tar.gz",
+        "edf5a507008b0d2ef4959575772772770586409c1f6f74dabf19cbe7ec341ced"
+      ],
+      "darwin-arm64": [
+        "gitleaks_8.28.0_darwin_arm64.tar.gz",
+        "d942f3ad147250c9edbaab3fed9e482f98d3b59ba10ae97b8d75647e3ade492c"
+      ]
+    }
   }
 }
