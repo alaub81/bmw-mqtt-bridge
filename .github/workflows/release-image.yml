@@ -19,7 +19,7 @@ defaults:
 
 jobs:
   plan:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       actions: read
@@ -181,7 +181,7 @@ jobs:
 
   publish:
     needs: [check]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -222,7 +222,7 @@ jobs:
   release_notes:
     needs: [publish]
     if: '!inputs.refresh'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: write

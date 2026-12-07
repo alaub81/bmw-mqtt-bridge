@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   plan:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       offline: ${{ steps.diff.outputs.offline }}
@@ -36,7 +36,7 @@ jobs:
         run: python3 tools/ci_plan.py "$BASE_SHA" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
   secrets:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -52,7 +52,7 @@ jobs:
         run: ./tools/scan_git_history.sh "$BASE_SHA" "$GITHUB_SHA"
 
   lint:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -75,7 +75,7 @@ jobs:
     needs: [plan]
     if: needs.plan.outputs.compose == 'true'
     timeout-minutes: 5
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - name: Validate Compose configuration
@@ -131,7 +131,7 @@ jobs:
   tests:
     needs: [plan]
     if: needs.plan.outputs.offline == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -148,7 +148,7 @@ jobs:
   sanitizers:
     needs: [plan]
     if: needs.plan.outputs.sanitizers == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -167,7 +167,7 @@ jobs:
     if: needs.plan.outputs.mqtt == 'true'
     timeout-minutes: 15
     name: Real MQTT broker integration
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - name: Build isolated MQTT test image
@@ -179,7 +179,7 @@ jobs:
     needs: [plan]
     if: needs.plan.outputs.http == 'true'
     name: Slow HTTP refresh integration
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -192,7 +192,7 @@ jobs:
     name: CI required
     needs: [plan, secrets, lint, tests, sanitizers, compose_config, build_and_scan, mqtt_integration, http_integration]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - name: Require every planned check
