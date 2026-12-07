@@ -1,7 +1,8 @@
 # Build and runtime use the same musl-based distribution.
 FROM alpine:3.24 AS builder
 
-RUN apk add --no-cache \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache \
     bash \
     g++ \
     make \
@@ -17,7 +18,8 @@ RUN bash ./scripts/compile.sh
 FROM alpine:3.24
 
 # Runtime libraries and tools used by the OAuth device flow.
-RUN apk add --no-cache \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache \
     bash \
     libstdc++ \
     mosquitto-libs \
