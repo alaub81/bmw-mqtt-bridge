@@ -27,6 +27,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       PR_BRANCH: ${{ github.event.pull_request.head.ref }}
     steps:
       # Never check out or execute PR code in this privileged workflow.
@@ -45,8 +46,12 @@ jobs:
       - name: Complete version, asset names and SHA-256 checksums
         if: steps.scope.outputs.eligible == 'true'
         run: |
+          merge_base=$(gh api "repos/$GITHUB_REPOSITORY/compare/$PR_BASE_SHA...$PR_HEAD_SHA" --jq '.merge_base_commit.sha')
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/lint-tools.json?ref=$merge_base" > "$RUNNER_TEMP/native-original.json"
           gh api "repos/$GITHUB_REPOSITORY/contents/lint-tools.json?ref=$PR_HEAD_SHA" > "$RUNNER_TEMP/native-file.json"
           python3 tools/update_native_lint.py \
+            --original "$RUNNER_TEMP/native-original.json" \
             --github-file "$RUNNER_TEMP/native-file.json" \
             --branch "$PR_BRANCH" --output "$RUNNER_TEMP/native-update.json"
       - name: Commit completed manifest and start CI

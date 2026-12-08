@@ -181,7 +181,9 @@ succeeds. It then dispatches CI on the completed branch because commits made wit
 `GITHUB_TOKEN` do not trigger push or pull request workflows.
 The workflow accepts only same-repository Renovate PRs changing solely
 `lint-tools.json`, validates that only stable versions in approved URLs changed,
-and executes only the updater from the PR's trusted base revision. URL, platform
+and executes only the updater from the PR's trusted base revision. Manifest
+validation uses the merge base so independent tool PRs can be merged in any order.
+URL, platform
 or repository layout changes require manual review. Wait for CI on the completed
 commit before merging. The workflow must be merged into the default branch before
 it can complete future Renovate PRs. Mend-hosted Renovate does not permit arbitrary
