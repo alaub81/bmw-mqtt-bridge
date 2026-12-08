@@ -23,16 +23,20 @@ class NativeLintUpdateTests(unittest.TestCase):
         major, minor, patch_version = self.original["hadolint"]["version"].split(".")
         self.next_hadolint = f"{major}.{minor}.{int(patch_version) + 1}"
 
-    def bump(self, name, version):
+    def bump(self, name, version=None):
         spec = self.proposed[name]
+        if version is None:
+            major, minor, patch_version = spec["version"].split(".")
+            version = f"{major}.{minor}.{int(patch_version) + 1}"
         key = "releaseBase" if "releaseBase" in spec else "url"
         spec[key] = spec[key].replace(spec["version"], version)
+        return version
 
     def test_every_native_tool_updates_version_filenames_and_each_platform_digest(self):
         for name in self.original:
             with self.subTest(tool=name):
                 self.proposed = copy.deepcopy(self.original)
-                self.bump(name, "99.0.0")
+                version = self.bump(name)
                 downloads = []
 
                 def hash_url(url):
@@ -44,11 +48,11 @@ class NativeLintUpdateTests(unittest.TestCase):
                 untouched = copy.deepcopy(self.original)
                 old = untouched.pop(name)
                 self.assertEqual(result, untouched)
-                self.assertEqual(new["version"], "99.0.0")
+                self.assertEqual(new["version"], version)
                 if "assets" in old:
                     self.assertEqual(len(downloads), len(old["assets"]))
                     for index, (target, (filename, _)) in enumerate(old["assets"].items(), 1):
-                        expected_name = filename.replace(old["version"], "99.0.0")
+                        expected_name = filename.replace(old["version"], version)
                         self.assertEqual(new["assets"][target], [expected_name, f"{index:064x}"])
                         self.assertIn(new["releaseBase"] + expected_name, downloads)
                 else:
@@ -60,7 +64,8 @@ class NativeLintUpdateTests(unittest.TestCase):
             lambda spec: spec["hadolint"].update(releaseBase="https://evil.invalid/2.16.1/"),
             lambda spec: spec["hadolint"].update(version=self.next_hadolint),
             lambda spec: spec["hadolint"]["assets"].update({"linux-x86_64": ["../../file", "0" * 64]}),
-            lambda spec: spec["cppcheck"].update(url=spec["cppcheck"]["url"].replace("2.22.0", "../../bad")),
+            lambda spec: spec["cppcheck"].update(
+                url=spec["cppcheck"]["url"].replace(spec["cppcheck"]["version"], "../../bad")),
             lambda spec: spec.update(extra={"url": "https://evil.invalid/"}),
             lambda spec: spec.pop("shellcheck"),
         ]
