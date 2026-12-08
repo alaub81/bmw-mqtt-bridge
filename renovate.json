@@ -47,10 +47,11 @@
       "groupName": "Python lint dependencies"
     },
     {
-      "description": "Approve native tool PRs individually and update matching versions, assets and checksums",
+      "description": "Approve native tool PRs individually; the native-lint-update workflow completes versions, assets and checksums",
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["lint-tools.json"],
-      "dependencyDashboardApproval": true
+      "dependencyDashboardApproval": true,
+      "prBodyNotes": ["The native-lint-update workflow completes the version, platform asset names and SHA-256 checksums, then starts CI on the completed commit. Wait for those checks before merging."]
     },
     {
       "description": "The stack consumes its own released image through BMB_VERSION",
