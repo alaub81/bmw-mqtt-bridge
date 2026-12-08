@@ -40,7 +40,7 @@ jobs:
           refresh=false
           if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
             refresh=true
-            tags=$(git tag --sort=-version:refname | awk -v stable="$stable" '$0 ~ stable && ++count <= 2')
+            tags=$(git tag --sort=-version:refname | awk -v stable="$stable" '$0 ~ stable && ++count == 1')
           else
             tag="$GITHUB_REF_NAME"
             if [[ -n "$REFRESH_TAG" ]]; then

@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 from tools import ci_plan, create_release_notes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +30,39 @@ class CIPlanTests(unittest.TestCase):
                 self.assertEqual(ci_plan.checks_for(["README.md", path]), ci_plan.CHECKS)
         self.assertEqual(ci_plan.plan("", "0" * 40), ci_plan.CHECKS)
         self.assertEqual(ci_plan.plan("0" * 40, "1" * 40), ci_plan.CHECKS)
+
+
+class ReleaseSelectionTests(unittest.TestCase):
+    def test_weekly_refresh_selects_only_the_highest_stable_version(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        script = next(step["run"] for step in workflow["jobs"]["select"]["steps"]
+                      if step.get("id") == "tags")
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            output = work / "outputs"
+            env = dict(os.environ, GITHUB_EVENT_NAME="schedule", REFRESH_TAG="",
+                       GITHUB_OUTPUT=str(output), GIT_AUTHOR_NAME="Test",
+                       GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_NAME="Test",
+                       GIT_COMMITTER_EMAIL="test@example.invalid")
+            git = ["git", "-C", directory]
+            subprocess.run(git + ["init", "-q"], env=env, check=True)
+            subprocess.run(git + ["commit", "--allow-empty", "-qm", "Fixture"], env=env, check=True)
+            cases = [
+                ([], []),
+                (["v2.0.0-rc.1", "v01.0.0", "unrelated"], []),
+                (["v1.10.0", "v1.9.9", "v1.0.0"], ["v1.10.0"]),
+            ]
+            for tags, expected in cases:
+                with self.subTest(tags=tags):
+                    for tag in tags:
+                        subprocess.run(git + ["tag", tag], env=env, check=True)
+                    output.write_text("")
+                    result = subprocess.run(["bash", "-euo", "pipefail", "-c", script],
+                                            cwd=work, env=env, capture_output=True, text=True, check=False)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                    self.assertEqual(values["refresh"], "true")
+                    self.assertEqual(json.loads(values["targets"]), expected)
 
 
 class ReleaseNotesTests(unittest.TestCase):

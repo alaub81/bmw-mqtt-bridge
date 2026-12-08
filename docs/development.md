@@ -159,9 +159,11 @@ the notes locally with Python 3.12 or later:
 python3 tools/create_release_notes.py --tag v1.1.8 --output /tmp/bmb-release-notes.md
 ```
 
-The weekly refresh selects the two newest stable tags. Each must already
-have a published versioned image. The refresh uses a fresh base image
-and package installation. To refresh one existing tag, dispatch the release
+Repository standard: the weekly refresh must rebuild only the newest stable
+version (the highest `vMAJOR.MINOR.PATCH` tag), for both amd64 and arm64. Older
+versions and prereleases must not be included in the scheduled refresh.
+The selected version must already have a published versioned image. The refresh
+uses a fresh base image and package installation. To refresh one existing tag, dispatch the release
 workflow from `main` with `refresh_tag` set to that tag. Refreshes retain the
 historical Dockerfile layout where applicable and do not create release notes.
 The security workflow scans the published `latest` platform digests and Git
