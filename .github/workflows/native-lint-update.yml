@@ -1,0 +1,71 @@
+name: Complete native lint dependency updates
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+    paths: [lint-tools.json]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-lint-update-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  complete:
+    if: >-
+      github.event.pull_request.user.login == 'renovate[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'renovate/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+    steps:
+      # Never check out or execute PR code in this privileged workflow.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Validate PR scope and current head
+        id: scope
+        run: |
+          current_head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha')
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename')
+          if [[ "$current_head" == "$PR_HEAD_SHA" && "$files" == lint-tools.json ]]; then
+            echo 'eligible=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Complete version, asset names and SHA-256 checksums
+        if: steps.scope.outputs.eligible == 'true'
+        run: |
+          merge_base=$(gh api "repos/$GITHUB_REPOSITORY/compare/$PR_BASE_SHA...$PR_HEAD_SHA" --jq '.merge_base_commit.sha')
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/lint-tools.json?ref=$merge_base" > "$RUNNER_TEMP/native-original.json"
+          gh api "repos/$GITHUB_REPOSITORY/contents/lint-tools.json?ref=$PR_HEAD_SHA" > "$RUNNER_TEMP/native-file.json"
+          python3 tools/update_native_lint.py \
+            --original "$RUNNER_TEMP/native-original.json" \
+            --github-file "$RUNNER_TEMP/native-file.json" \
+            --branch "$PR_BRANCH" --output "$RUNNER_TEMP/native-update.json"
+      - name: Commit completed manifest and start CI
+        if: steps.scope.outputs.eligible == 'true'
+        run: |
+          if [[ ! -f "$RUNNER_TEMP/native-update.json" ]]; then
+            exit 0
+          fi
+          current_head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha')
+          if [[ "$current_head" != "$PR_HEAD_SHA" ]]; then
+            echo 'PR changed during download; leaving the newer revision untouched.'
+            exit 1
+          fi
+          gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/lint-tools.json" \
+            --input "$RUNNER_TEMP/native-update.json" > /dev/null
+          # GITHUB_TOKEN commits do not trigger pull_request/push workflows.
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$PR_BRANCH"
