@@ -20,6 +20,8 @@ class NativeLintUpdateTests(unittest.TestCase):
     def setUp(self):
         self.original = json.loads((ROOT / "lint-tools.json").read_text())
         self.proposed = copy.deepcopy(self.original)
+        major, minor, patch_version = self.original["hadolint"]["version"].split(".")
+        self.next_hadolint = f"{major}.{minor}.{int(patch_version) + 1}"
 
     def bump(self, name, version):
         spec = self.proposed[name]
@@ -56,7 +58,7 @@ class NativeLintUpdateTests(unittest.TestCase):
     def test_rejects_untrusted_changes_before_any_download(self):
         cases = [
             lambda spec: spec["hadolint"].update(releaseBase="https://evil.invalid/2.16.1/"),
-            lambda spec: spec["hadolint"].update(version="2.16.1"),
+            lambda spec: spec["hadolint"].update(version=self.next_hadolint),
             lambda spec: spec["hadolint"]["assets"].update({"linux-x86_64": ["../../file", "0" * 64]}),
             lambda spec: spec["cppcheck"].update(url=spec["cppcheck"]["url"].replace("2.22.0", "../../bad")),
             lambda spec: spec.update(extra={"url": "https://evil.invalid/"}),
@@ -71,7 +73,7 @@ class NativeLintUpdateTests(unittest.TestCase):
                 download.assert_not_called()
 
     def test_failed_platform_download_produces_no_commit_payload(self):
-        self.bump("hadolint", "2.16.1")
+        self.bump("hadolint", self.next_hadolint)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             original = root / "original.json"
@@ -100,7 +102,7 @@ class NativeLintUpdateTests(unittest.TestCase):
             self.assertTrue(download.call_args.args[0].startswith(url + "?bmb_retry="))
 
     def test_cli_writes_complete_manifest_with_original_blob_lease(self):
-        self.bump("hadolint", "2.16.1")
+        self.bump("hadolint", self.next_hadolint)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             original, envelope, output = (root / name for name in ("original.json", "file.json", "commit.json"))
@@ -116,7 +118,7 @@ class NativeLintUpdateTests(unittest.TestCase):
             manifest = json.loads(base64.b64decode(body["content"]))
             self.assertEqual(body["sha"], "original-blob")
             self.assertEqual(body["branch"], "renovate/hadolint")
-            self.assertEqual(manifest["hadolint"]["version"], "2.16.1")
+            self.assertEqual(manifest["hadolint"]["version"], self.next_hadolint)
             self.assertTrue(all(asset[1] == "f" * 64 for asset in manifest["hadolint"]["assets"].values()))
 
     def test_unchanged_manifest_needs_no_download(self):
