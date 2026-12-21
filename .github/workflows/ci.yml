@@ -114,6 +114,8 @@ jobs:
           platforms: linux/${{ matrix.platform }}
           load: true
           pull: true
+          # Package repositories change without changing the Dockerfile or base digest.
+          no-cache: true
           tags: bmw-mqtt-bridge:ci
           cache-from: type=gha,scope=ci-${{ matrix.platform }}
           cache-to: type=gha,scope=ci-${{ matrix.platform }},mode=max
