@@ -133,6 +133,42 @@ class NativeLintUpdateTests(unittest.TestCase):
             self.assertEqual(updater.complete_update(self.original, self.original, download), self.original)
         download.assert_not_called()
 
+    def test_completed_manifest_after_base_merge_needs_no_download_or_commit(self):
+        self.bump("shellcheck")
+        completed = updater.complete_update(self.original, self.proposed, lambda url: "f" * 64)
+        # A maintainer can merge a newer base into an already completed tool PR.
+        for name in ("hadolint", "cppcheck"):
+            self.proposed = copy.deepcopy(completed)
+            self.bump(name)
+            completed = updater.complete_update(completed, self.proposed, lambda url: "e" * 64)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            original, envelope, output = (root / name for name in ("original.json", "file.json", "commit.json"))
+            original.write_text(json.dumps(self.original))
+            envelope.write_text(json.dumps({
+                "content": base64.b64encode(json.dumps(completed).encode()).decode(), "sha": "completed-blob",
+            }))
+            with patch("sys.argv", ["update", "--original", str(original), "--github-file", str(envelope),
+                                    "--output", str(output), "--branch", "renovate/completed"]), \
+                    patch.object(updater, "sha256") as download:
+                updater.main()
+            download.assert_not_called()
+            self.assertFalse(output.exists())
+
+    def test_incomplete_or_untrusted_metadata_is_not_treated_as_completed(self):
+        self.bump("shellcheck")
+        self.assertFalse(updater.already_completed(self.original, self.proposed))
+        completed = updater.complete_update(self.original, self.proposed, lambda url: "f" * 64)
+        for mutation in (
+            lambda spec: spec["shellcheck"].update(releaseBase="https://evil.invalid/v0.11.1/"),
+            lambda spec: spec["shellcheck"]["assets"].pop("linux-arm64"),
+            lambda spec: spec["cppcheck"].update(sha256="invalid"),
+            lambda spec: spec["hadolint"].update(versionFlag="untrusted"),
+        ):
+            proposed = copy.deepcopy(completed)
+            mutation(proposed)
+            self.assertFalse(updater.already_completed(self.original, proposed))
+
 
 if __name__ == "__main__":
     unittest.main()
