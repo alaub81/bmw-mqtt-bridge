@@ -18,7 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class NativeLintUpdateTests(unittest.TestCase):
     def setUp(self):
-        self.original = json.loads((ROOT / "lint-tools.json").read_text())
+        # Renovate may leave the live manifest with URL-only edits until completion.
+        # Keep the updater's trusted baseline consistent throughout that interval.
+        self.original = json.loads((ROOT / "tests/fixtures/native-lint-tools.json").read_text())
         self.proposed = copy.deepcopy(self.original)
         major, minor, patch_version = self.original["hadolint"]["version"].split(".")
         self.next_hadolint = f"{major}.{minor}.{int(patch_version) + 1}"
