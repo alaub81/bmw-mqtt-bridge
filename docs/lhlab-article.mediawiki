@@ -26,6 +26,7 @@ Die Container werden für amd64 und arm64 gebaut. Ein Port muss für die Bridge 
 == Docker-Schnellstart ==
 Lege für eine Neuinstallation ein eigenes Verzeichnis an und lade die Compose-Datei sowie die Beispielkonfiguration:
 <syntaxhighlight lang="bash">
+umask 077
 mkdir -p ~/bmw-mqtt-bridge
 cd ~/bmw-mqtt-bridge
 curl -fsSLo compose.yml https://raw.githubusercontent.com/alaub81/bmw-mqtt-bridge/main/compose.yml
@@ -56,7 +57,7 @@ BMB_MQTT_LOCAL_TLS_VERIFY=true
 
 Für eine eigene CA beschreibt die Repository-Dokumentation den zusätzlichen Zertifikatsmount. Der Brokername muss zum Zertifikat passen. <code>localhost</code> bezeichnet im Container den Container selbst. Verwende die erreichbare LAN-Adresse oder den Dienstnamen des Brokers im gemeinsamen Docker-Netz.
 
-Die mitgelieferte Compose-Datei enthält einen Healthcheck, begrenzte Logs und ein schreibgeschütztes Container-Dateisystem.
+Die mitgelieferte <code>compose.yml</code> prüft den Zustand der Bridge alle 120 Sekunden, begrenzt die Logs und setzt ein schreibgeschütztes Container-Dateisystem ein.
 
 == Einmal anmelden und starten ==
 <syntaxhighlight lang="bash">
@@ -64,6 +65,7 @@ chmod 600 .env
 docker compose pull
 docker compose run --rm -it bmw-mqtt-bridge ./bmw_flow.sh
 docker compose up -d
+docker compose ps
 docker compose logs -f bmw-mqtt-bridge
 </syntaxhighlight>
 
@@ -119,7 +121,26 @@ Die Widgets unterstützen unter anderem Reichweite, Akku oder Tank, Verriegelung
 
 == Update ==
 === Bestehende Compose-Datei umstellen ===
-Eine bestehende <code>docker-compose.yml</code> kannst du mit <code>docker compose -f docker-compose.yml</code> weiterverwenden. Für den Wechsel auf <code>compose.yml</code> sichere zuerst die bisherige Datei, die <code>.env</code> und das Token-Volume. Übernimm lokale Einstellungen wie Broker-Netzwerk und Zertifikatsmounts. Behalte das Verzeichnis, den Compose-Projektnamen, die bestehende <code>.env</code> und den Mount <code>data_bmb_token:/app/token</code> bei. Prüfe die neue Konfiguration mit <code>docker compose -f compose.yml config --quiet</code>. Solange beide Dateien im Verzeichnis liegen, gib die gewünschte Datei mit <code>-f</code> an. Gültige Tokens im bestehenden Volume werden wiederverwendet.
+Eine bestehende <code>docker-compose.yml</code> kannst du mit <code>docker compose -f docker-compose.yml</code> weiterverwenden. Wenn beide Dateien im selben Verzeichnis liegen, wählt Compose standardmäßig <code>compose.yml</code>. Gib während der Umstellung die gewünschte Datei mit <code>-f</code> an.
+
+# Sichere die bisherige Compose-Datei, die <code>.env</code> und das Token-Volume wie unten beschrieben. Behalte das Installationsverzeichnis und die vorhandene <code>.env</code>.
+# Übernimm lokale Einstellungen wie das Broker-Netzwerk oder Zertifikatsmounts in <code>compose.yml</code>. Behalte den Mount <code>data_bmb_token:/app/token</code> bei. Falls du einen eigenen Projektnamen mit <code>-p</code> oder <code>COMPOSE_PROJECT_NAME</code> gesetzt hast, verwende ihn weiterhin. Ein ausdrücklich gesetzter Docker-Volumename muss ebenfalls erhalten bleiben.
+# Vergleiche den aufgelösten Projektnamen und den tatsächlichen Namen des Token-Volumes. Die folgenden Befehle verwenden <code>jq</code> und geben nur diese beiden Namen aus. Ein bisher verwendetes <code>-p</code> musst du bei beiden Aufrufen ergänzen.
+<syntaxhighlight lang="bash">
+docker compose -f docker-compose.yml config --format json \
+  | jq -er '.name, .volumes.data_bmb_token.name'
+docker compose -f compose.yml config --format json \
+  | jq -er '.name, .volumes.data_bmb_token.name'
+</syntaxhighlight>
+
+Wenn beide Namen übereinstimmen und das Volume auf dem Docker-Host existiert, kannst du mit der neuen Datei starten. Bei abweichenden Namen prüfe zuerst die Projekt- und Volume-Einstellungen.
+<syntaxhighlight lang="bash">
+docker compose -f compose.yml up -d
+docker compose -f compose.yml ps
+docker compose -f compose.yml logs --tail=100 bmw-mqtt-bridge
+</syntaxhighlight>
+
+Gültige Tokens im vorhandenen Volume werden weiterverwendet. Bewahre die alte Datei nach erfolgreicher Umstellung als Backup auf. <code>docker compose down -v</code> löscht das von Compose verwaltete Token-Volume.
 
 === Image aktualisieren ===
 Sichere zuerst Konfiguration und Token-Volume. Für eine gezielte Version setze <code>BMB_VERSION</code> in der <code>.env</code> auf einen tatsächlich veröffentlichten Image-Tag ohne führendes <code>v</code>. Danach:
@@ -130,12 +151,12 @@ docker compose ps
 docker compose logs --tail=100 bmw-mqtt-bridge
 </syntaxhighlight>
 
-Auch <code>latest</code> aktualisiert einen laufenden Container nicht von selbst. Versionstags können durch regelmäßige Basisimage-Neubauten ersetzt werden; notiere für einen exakten Rollback den Image-Digest. Bei Formatmigrationen gehört der passende Zustandsstand zum Rollback.
+Auch <code>latest</code> aktualisiert einen laufenden Container nicht von selbst. Der wöchentliche Basisimage-Neubau aktualisiert nur die neueste stabile Version; ältere Versionen können weiterhin gezielt manuell neu gebaut werden. Versionstags können dadurch ersetzt werden; notiere für einen exakten Rollback den Image-Digest. Bei Formatmigrationen gehört der passende Zustandsstand zum Rollback.
 
 == Backup und Restore ==
 Das Volume enthält Tokens und bei Homie-Nutzung den Cache. Ein Backup des Images allein reicht nicht. Sichere zusätzlich <code>.env</code>, Compose und eigene Zertifikate. Die Archive enthalten Zugangsdaten und gehören auf einen geschützten zweiten Speicherort.
 
-Im Compose-Verzeichnis:
+Im Compose-Verzeichnis mit <code>compose.yml</code>:
 <syntaxhighlight lang="bash">
 umask 077
 mkdir -p backups
@@ -147,7 +168,7 @@ tar -tzf backups/token-volume.tar.gz
 docker compose start bmw-mqtt-bridge
 </syntaxhighlight>
 
-Bei einer älteren Installation verwende im Archivbefehl den tatsächlichen Dateinamen. Prüfe nach jedem Befehl den Erfolg. Ein fehlgeschlagener Export kann eine leere Datei hinterlassen. Eigene Zertifikatsdateien zusätzlich sichern.
+Wenn du noch <code>docker-compose.yml</code> verwendest, ergänze bei jedem Compose-Befehl in Backup und Restore <code>-f docker-compose.yml</code>. Archiviere dann <code>.env</code> und <code>docker-compose.yml</code>. Verwende einen eventuell gesetzten Projektnamen auch für diese Befehle. Prüfe nach jedem Befehl den Erfolg. Ein fehlgeschlagener Export kann eine leere Datei hinterlassen. Nimm eigene Zertifikatsdateien in das Konfigurationsbackup auf.
 
 Zum Wiederherstellen zuerst die Konfiguration zurückspielen und ein '''leeres''' Token-Volume verwenden. Die Bridge muss gestoppt sein. Der folgende Befehl schreibt in das konfigurierte Volume:
 <syntaxhighlight lang="bash">
@@ -176,7 +197,7 @@ Weitere Grundlagen: [[Docker Backup und Restore - eine kleine Anleitung]].
 |-
 | Konfigurationsänderung ohne Wirkung || docker compose up -d --force-recreate ausführen. Ein restart übernimmt keine neuen Umgebungsvariablen.
 |-
-| Unhealthy im ausführlichen Compose-Beispiel || Heartbeat und länger unterbrochene BMW-/Broker-Verbindung prüfen. Ein laufender Prozess kann unhealthy sein; Docker startet ihn dadurch nicht automatisch neu.
+| Container ist unhealthy || Heartbeat und länger unterbrochene BMW-/Broker-Verbindung prüfen. Docker startet einen laufenden Container aufgrund dieses Status nicht automatisch neu.
 |-
 | Tokenverzeichnis nicht beschreibbar || Rechte prüfen: Der Container läuft als UID/GID 10001:10001. Für alte root-eigene Volumes die dokumentierte Migration nach vorherigem Backup verwenden.
 |}

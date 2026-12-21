@@ -1,5 +1,5 @@
 # Build and runtime use the same musl-based distribution.
-FROM alpine:3.24 AS builder
+FROM alpine:3.25 AS builder
 
 RUN apk upgrade --no-cache \
     && apk add --no-cache \
@@ -15,7 +15,7 @@ COPY ./src ./src
 COPY --chmod=0755 ./compile.sh ./scripts/compile.sh
 RUN bash ./scripts/compile.sh
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 # Runtime libraries and tools used by the OAuth device flow.
 RUN apk upgrade --no-cache \

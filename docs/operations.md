@@ -90,7 +90,8 @@ docker compose logs --tail=100 bmw-mqtt-bridge
 
 A plain restart does not apply changed environment variables. Use
 `docker compose up -d --force-recreate` after configuration changes. Weekly
-rebuilds can replace version tags with refreshed base images; record the image
+rebuilds refresh only the newest stable version with updated base images; older
+versions can still be refreshed manually. Record the image
 digest if you need an exact rollback. `docker compose down -v` deletes the state.
 
 ## Diagnose without vehicle commands

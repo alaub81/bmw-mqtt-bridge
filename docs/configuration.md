@@ -188,8 +188,9 @@ docker compose logs --tail=100 bmw-mqtt-bridge
 Run these commands to update `latest` too; running containers do not update
 automatically when GitHub publishes an image. The token volume survives image
 updates. To switch back, set a previous compatible tag and repeat the commands.
-The release workflow periodically rebuilds version tags with updated base images,
-so a version tag selects a code release rather than an immutable image digest.
+The release workflow rebuilds only the newest stable version weekly with updated
+base images; older versions can still be refreshed manually. A version tag
+selects a code release rather than an immutable image digest.
 
 When switching an existing local-build installation to the GHCR image, keep
 the same project directory and Compose project name so the existing `data_bmb_token`

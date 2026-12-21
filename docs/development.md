@@ -63,8 +63,8 @@ code 130 and a short interruption message instead of a Python traceback.
 
 Use Python 3.12+, Git, Make and a C++ compiler. Widget regression tests use local Node.js when available, otherwise a temporary
 Docker container; pnpm is not required. On
-macOS install Hadolint 2.15.1 on PATH first (for example through Homebrew), since
-that release has no macOS binary. The installer downloads native tools with
+macOS install the Hadolint version pinned in `lint-tools.json` on PATH first
+(for example through Homebrew) when no macOS asset is listed. The installer downloads native tools with
 pinned versions and verified SHA-256 checksums into the ignored `.lint-tools`
 directory. Cppcheck is built from its pinned source archive. It leaves system
 packages unchanged. Matching tools already present on PATH may be reused.
@@ -133,6 +133,8 @@ and image checks. Documentation changes run lint and Compose validation. Unknown
 or unresolvable diffs run all checks. `CI required` validates that each planned job
 succeeded and that each unplanned job was skipped. Image checks run on native
 Linux amd64 and arm64 runners.
+CI image builds bypass cached layers so Alpine package upgrades are checked on
+every run, even when the Dockerfile and base image digest have not changed.
 
 After `CI required` passes on the exact commit pushed to `main`, tag that commit
 with the next unused stable version:
@@ -159,9 +161,11 @@ the notes locally with Python 3.12 or later:
 python3 tools/create_release_notes.py --tag v1.1.8 --output /tmp/bmb-release-notes.md
 ```
 
-The weekly refresh selects the two newest stable tags. Each must already
-have a published versioned image. The refresh uses a fresh base image
-and package installation. To refresh one existing tag, dispatch the release
+Repository standard: the weekly refresh must rebuild only the newest stable
+version (the highest `vMAJOR.MINOR.PATCH` tag), for both amd64 and arm64. Older
+versions and prereleases must not be included in the scheduled refresh.
+The selected version must already have a published versioned image. The refresh
+uses a fresh base image and package installation. To refresh one existing tag, dispatch the release
 workflow from `main` with `refresh_tag` set to that tag. Refreshes retain the
 historical Dockerfile layout where applicable and do not create release notes.
 The security workflow scans the published `latest` platform digests and Git
@@ -170,9 +174,31 @@ for a transient MariaDB test container in an old MediaWiki CI template.
 No BMW credentials are needed for these jobs.
 
 Renovate owns regular dependency updates. Dependabot alerts and security updates
-are configured separately in GitHub. Native lint tool updates require Dashboard approval to open a PR. Update the
-matching version, artifact names and checksums together before merging. The
+are configured separately in GitHub. Native lint tool updates require Dashboard approval to open a PR.
+Renovate changes the release URL in `lint-tools.json`; the `native-lint-update`
+workflow runs after the PR's CI completes (including failed runs) and completes the matching version, platform artifact names and SHA-256
+checksums automatically, including Cppcheck's source archive. It hashes each
+download without extracting or executing it and commits only after every download
+succeeds. It then dispatches CI on the completed branch because commits made with
+`GITHUB_TOKEN` do not trigger push or pull request workflows.
+The workflow accepts only same-repository Renovate PRs changing solely
+`lint-tools.json`, validates that only stable versions in approved URLs changed,
+and executes only the updater from the trusted default-branch revision. It uses
+`workflow_run`, without requiring the restricted `pull_request_target` event or
+executing PR code or downloading CI artifacts. The current open PR, bot author,
+head repository, branch and commit must match before any update. Manifest
+validation uses the merge base so independent tool PRs can be merged in any order.
+URL, platform
+or repository layout changes require manual review. Wait for CI on the completed
+commit before merging. The workflow must be merged into the default branch before
+it can complete future Renovate PRs. Mend-hosted Renovate does not permit arbitrary
+repository scripts through `postUpgradeTasks`, so no self-hosted runner or extra
+token is required for this workflow. The
 project has no Supercronic dependency.
+
+Updater regression tests use the fixed baseline in
+`tests/fixtures/native-lint-tools.json`, independently of incomplete URL-only
+edits to the live manifest.
 
 ## Pre-deployment tests
 
