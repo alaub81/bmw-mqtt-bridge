@@ -1,46 +1,59 @@
 name: Complete native lint dependency updates
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
-    paths: [lint-tools.json]
+  workflow_run:
+    workflows: ['CI (lint, build, scan, tests)']
+    types: [completed]
+    branches: ['renovate/**']
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-lint-update-${{ github.event.pull_request.number }}
+  group: native-lint-update-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: false
 
 jobs:
   complete:
     if: >-
-      github.event.pull_request.user.login == 'renovate[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      startsWith(github.event.pull_request.head.ref, 'renovate/')
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'renovate/')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
       actions: write
+      pull-requests: read
     env:
       GH_TOKEN: ${{ github.token }}
-      PR_NUMBER: ${{ github.event.pull_request.number }}
-      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+      PR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      PR_BRANCH: ${{ github.event.workflow_run.head_branch }}
     steps:
-      # Never check out or execute PR code in this privileged workflow.
+      # workflow_run uses the default branch. Never consume PR code or CI artifacts.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Validate PR scope and current head
         id: scope
         run: |
-          current_head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha')
+          gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=open -f "head=$GITHUB_REPOSITORY_OWNER:$PR_BRANCH" > "$RUNNER_TEMP/native-prs.json"
+          pr=$(jq -c --arg repo "$GITHUB_REPOSITORY" --arg branch "$PR_BRANCH" --arg sha "$PR_HEAD_SHA" '
+            [.[] | select(.user.login == "renovate[bot]" and .head.repo.full_name == $repo and
+              .head.ref == $branch and .head.sha == $sha and .base.repo.full_name == $repo)] |
+            if length == 1 then .[0] else empty end
+          ' "$RUNNER_TEMP/native-prs.json")
+          if [[ -z "$pr" ]]; then
+            exit 0
+          fi
+          PR_NUMBER=$(jq -r '.number' <<< "$pr")
+          PR_BASE_SHA=$(jq -r '.base.sha' <<< "$pr")
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename')
-          if [[ "$current_head" == "$PR_HEAD_SHA" && "$files" == lint-tools.json ]]; then
+          if [[ "$files" == lint-tools.json ]]; then
+            echo "PR_NUMBER=$PR_NUMBER" >> "$GITHUB_ENV"
+            echo "PR_BASE_SHA=$PR_BASE_SHA" >> "$GITHUB_ENV"
             echo 'eligible=true' >> "$GITHUB_OUTPUT"
           fi
       - name: Complete version, asset names and SHA-256 checksums

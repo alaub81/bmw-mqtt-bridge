@@ -133,6 +133,8 @@ and image checks. Documentation changes run lint and Compose validation. Unknown
 or unresolvable diffs run all checks. `CI required` validates that each planned job
 succeeded and that each unplanned job was skipped. Image checks run on native
 Linux amd64 and arm64 runners.
+CI image builds bypass cached layers so Alpine package upgrades are checked on
+every run, even when the Dockerfile and base image digest have not changed.
 
 After `CI required` passes on the exact commit pushed to `main`, tag that commit
 with the next unused stable version:
@@ -174,14 +176,17 @@ No BMW credentials are needed for these jobs.
 Renovate owns regular dependency updates. Dependabot alerts and security updates
 are configured separately in GitHub. Native lint tool updates require Dashboard approval to open a PR.
 Renovate changes the release URL in `lint-tools.json`; the `native-lint-update`
-workflow completes the matching version, platform artifact names and SHA-256
+workflow runs after the PR's CI completes (including failed runs) and completes the matching version, platform artifact names and SHA-256
 checksums automatically, including Cppcheck's source archive. It hashes each
 download without extracting or executing it and commits only after every download
 succeeds. It then dispatches CI on the completed branch because commits made with
 `GITHUB_TOKEN` do not trigger push or pull request workflows.
 The workflow accepts only same-repository Renovate PRs changing solely
 `lint-tools.json`, validates that only stable versions in approved URLs changed,
-and executes only the updater from the PR's trusted base revision. Manifest
+and executes only the updater from the trusted default-branch revision. It uses
+`workflow_run`, without requiring the restricted `pull_request_target` event or
+executing PR code or downloading CI artifacts. The current open PR, bot author,
+head repository, branch and commit must match before any update. Manifest
 validation uses the merge base so independent tool PRs can be merged in any order.
 URL, platform
 or repository layout changes require manual review. Wait for CI on the completed
@@ -190,6 +195,10 @@ it can complete future Renovate PRs. Mend-hosted Renovate does not permit arbitr
 repository scripts through `postUpgradeTasks`, so no self-hosted runner or extra
 token is required for this workflow. The
 project has no Supercronic dependency.
+
+Updater regression tests use the fixed baseline in
+`tests/fixtures/native-lint-tools.json`, independently of incomplete URL-only
+edits to the live manifest.
 
 ## Pre-deployment tests
 
