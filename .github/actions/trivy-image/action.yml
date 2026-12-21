@@ -48,7 +48,7 @@ runs:
     - name: Upload SARIF to GitHub Code Scanning
       if: always() && steps.report.outputs.available == 'true' && inputs.code-scanning == 'true'
       continue-on-error: true
-      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4
       with:
         sarif_file: ${{ runner.temp }}/trivy/${{ inputs.name }}.sarif
         category: ${{ inputs.name }}

@@ -196,6 +196,14 @@ repository scripts through `postUpgradeTasks`, so no self-hosted runner or extra
 token is required for this workflow. The
 project has no Supercronic dependency.
 
+PR runs emitted by the completion bot are ignored by the updater to prevent
+processing its own completed manifests again. Depending on GitHub's Actions
+policy, those additional PR runs can require maintainer approval; the explicitly
+dispatched CI run validates the completed commit independently.
+Already completed manifests also need no further downloads or commits after a
+maintainer merges a newer base into the PR. URL-only updates still follow the
+strict validation and download path; CI verifies completed download digests.
+
 Updater regression tests use the fixed baseline in
 `tests/fixtures/native-lint-tools.json`, independently of incomplete URL-only
 edits to the live manifest.
